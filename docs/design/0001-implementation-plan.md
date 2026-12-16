@@ -186,14 +186,16 @@ fine-grained PAT gaining **Contents: read/write** (see §9, 2026-12-16).
 The data boundary of the engine. Everything here is plain data + bounded
 readers (ADR decisions 6, 11).
 
-- [ ] Bounds-checked little-endian reader module: `read_u8/u16/u32/i16/i32`,
+- [x] Bounds-checked little-endian reader module: `read_u8/u16/u32/i16/i32`,
   `take(n)`, `skip(n)`, offsets tracked for error messages. Every out-of-range
   read is an `Err`, never a panic.
-- [ ] `WadArchive::open`: header (`IWAD`/`PWAD`), lump count and directory
+- [x] `WadArchive::open`: header (`IWAD`/`PWAD`), lump count and directory
   offset sanity-checked against file size; lump directory parsed.
-- [ ] `WadSet` holding one or more archives with **reverse load order**
+  `from_bytes` for now; a file-system `open` lands with the binaries (M6),
+  keeping this crate stdlib-I/O only.
+- [x] `WadSet` holding one or more archives with **reverse load order**
   lookup, so later files override earlier lumps (ADR decision 6).
-- [ ] `WadError` with variants carrying the lump name and byte offset;
+- [x] `WadError` with variants carrying the lump name and byte offset;
   `Display` messages name the offending lump. No `unwrap` outside tests.
 - [ ] Map lump parsers, field by field, each field validated where the format
   allows it (e.g. linedef vertex indices within bounds; sector tag/height
@@ -204,14 +206,14 @@ readers (ADR decisions 6, 11).
 - [ ] Resource parsers: `PNAMES`, `TEXTURE1`/`TEXTURE2` (texture definitions
   with patch references), `patch_t` decoding, `PLAYPAL` (14 palettes),
   `COLORMAP` (34 colormaps).
-- [ ] Test support: a programmatic WAD **builder** (pure Rust, in
+- [x] Test support: a programmatic WAD **builder** (pure Rust, in
   `crates/doom-wad/tests/support/`) able to write valid and deliberately
   malformed WADs.
 - [ ] Fixture WADs committed under `assets/tests/` (ADR decision 14), each
   tiny and hand-built with the builder, no id assets:
   `empty.wad`, `one-room.wad`, `door.wad`, `lift.wad`, `teleport.wad`,
   `switch.wad`, `texture-override-pwad.wad`, `malformed-lump.wad`.
-- [ ] Fuzz-style test: deterministic xorshift PRNG mutates valid fixture bytes
+- [x] Fuzz-style test: deterministic xorshift PRNG mutates valid fixture bytes
   (bit flips, truncation, length-field corruption) and the full parse runs;
   assert **no panic, no hang** across ≥ 10 000 seeded iterations.
 
@@ -481,3 +483,9 @@ New, raised by this plan:
   permission, not the token's). Token needs **Contents: read/write**.
 - 2026-12-16 — added the TDD policy to §5 (red → green → refactor, tests on
   the public API, commit on green) before starting M1.
+- 2026-12-16 — M1 started, five TDD cycles: LE reader, WAD header/directory,
+  lump access, `WadSet` reverse-order lookup, and a 10 000-iteration
+  malformed-input test (no panics found). Integration tests live in
+  `crates/doom-wad/tests/` against the public API only. A `pipefail` bug in
+  the licence-scan placeholder of `scripts/check.sh` was fixed. Still
+  blocked: git push (read-only PAT).
