@@ -197,15 +197,19 @@ readers (ADR decisions 6, 11).
   lookup, so later files override earlier lumps (ADR decision 6).
 - [x] `WadError` with variants carrying the lump name and byte offset;
   `Display` messages name the offending lump. No `unwrap` outside tests.
-- [ ] Map lump parsers, field by field, each field validated where the format
+- [x] Map lump parsers, field by field, each field validated where the format
   allows it (e.g. linedef vertex indices within bounds; sector tag/height
   ranges are raw values, not validated):
   `THINGS`, `LINEDEFS`, `SIDEDEFS`, `VERTEXES`, `SEGS`, `SSECTORS`, `NODES`,
   `SECTORS`, `REJECT` (size = ceil(sectors²/8), lazily materialised),
   `BLOCKMAP` (offsets table as-is).
-- [ ] Resource parsers: `PNAMES`, `TEXTURE1`/`TEXTURE2` (texture definitions
+  **Note:** `REJECT` needs no parser — it stays raw bytes via `lump_data`;
+  its size is checked against the sector count at level build (M2).
+  Cross-lump index validation happens at level build in `doom-core` (M2).
+- [x] Resource parsers: `PNAMES`, `TEXTURE1`/`TEXTURE2` (texture definitions
   with patch references), `patch_t` decoding, `PLAYPAL` (14 palettes),
-  `COLORMAP` (34 colormaps).
+  `COLORMAP` (34 colormaps). `Colormap` accepts any whole number of 256-entry
+  levels (relaxed limits, ADR decision 1).
 - [x] Test support: a programmatic WAD **builder** (pure Rust, in
   `crates/doom-wad/tests/support/`) able to write valid and deliberately
   malformed WADs.
@@ -491,3 +495,12 @@ New, raised by this plan:
   blocked: git push (read-only PAT).
 - 2026-12-16 — PAT updated with Contents: read/write by the owner; the whole
   backlog pushed to `origin/main`. M0 acceptance now fully met.
+- 2026-12-16 — M1 continued, seven more TDD cycles (6–12): map lump parsers
+  (`THINGS`, `LINEDEFS`, `SIDEDEFS`, `VERTEXES`, `SEGS`, `SSECTORS`, `NODES`,
+  `SECTORS`, `BLOCKMAP` with eager per-block validation), `PLAYPAL`/`COLORMAP`
+  palette parsing, `PNAMES`/`TEXTURE1`/`TEXTURE2` texture directories and
+  `patch_t` decoding. The TDD cycle on `PNAMES` caught a real bug before
+  commit: `texture_name` panicked on truncated data via `expect` instead of
+  returning an error — fixed to propagate. `REJECT` needs no parser (raw
+  bytes; validated against sector count at level build). Remaining M1 item:
+  committed fixture WADs under `assets/tests/`.
