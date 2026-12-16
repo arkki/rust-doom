@@ -37,6 +37,12 @@ pub enum WadError {
     BlockmapOutOfRange { needed: usize, data_len: usize },
     /// A BLOCKMAP block's line list never stores its `0xFFFF` terminator.
     BlockmapUnterminated { block: usize },
+    /// A texture definition offset points outside the texture lump.
+    TextureOffsetOutOfRange {
+        index: usize,
+        offset: usize,
+        data_len: usize,
+    },
 }
 
 impl fmt::Display for WadError {
@@ -76,6 +82,15 @@ impl fmt::Display for WadError {
             WadError::BlockmapUnterminated { block } => {
                 write!(f, "BLOCKMAP block {block} has no 0xFFFF terminator")
             }
+            WadError::TextureOffsetOutOfRange {
+                index,
+                offset,
+                data_len,
+            } => write!(
+                f,
+                "texture {index} definition offset {offset} lies outside the \
+                 {data_len}-byte texture lump"
+            ),
         }
     }
 }

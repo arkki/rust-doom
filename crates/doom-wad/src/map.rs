@@ -131,21 +131,129 @@ pub fn parse_sidedefs(data: &[u8]) -> Result<Vec<MapSideDef>, WadError> {
         out.push(MapSideDef {
             x_offset: r.read_i16()?,
             y_offset: r.read_i16()?,
-            upper_texture: texture_name(&mut r),
-            lower_texture: texture_name(&mut r),
-            middle_texture: texture_name(&mut r),
+            upper_texture: texture_name(&mut r)?,
+            lower_texture: texture_name(&mut r)?,
+            middle_texture: texture_name(&mut r)?,
             sector: r.read_u16()?,
         });
     }
     Ok(out)
 }
 
-fn texture_name(r: &mut LeReader<'_>) -> [u8; 8] {
+fn texture_name(r: &mut LeReader<'_>) -> Result<[u8; 8], WadError> {
     let mut name = [0u8; 8];
-    for (slot, byte) in name.iter_mut().zip(r.take(8).expect("8 bytes in record")) {
+    for (slot, byte) in name.iter_mut().zip(r.take(8)?) {
         *slot = *byte;
     }
-    name
+    Ok(name)
+}
+
+/// One `PNAMES`-referenced patch inside a texture definition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TexturePatch {
+    /// Patch origin X within the texture.
+    pub origin_x: i16,
+    /// Patch origin Y within the texture.
+    pub origin_y: i16,
+    /// Index into `PNAMES`.
+    pub patch: u16,
+    /// Reserved by the original format; stored as-is.
+    pub step_dir: u16,
+    /// Reserved by the original format; stored as-is.
+    pub colormap: u16,
+}
+
+/// One texture definition from a `TEXTURE1`/`TEXTURE2` lump.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextureDef {
+    /// Texture name, eight null-padded bytes.
+    pub name: [u8; 8],
+    /// Transparent-texture flag from the format; stored as-is.
+    pub masked: bool,
+    /// Texture width in pixels.
+    pub width: i16,
+    /// Texture height in pixels.
+    pub height: i16,
+    /// The patches that compose this texture.
+    pub patches: Vec<TexturePatch>,
+}
+
+/// Parses a `PNAMES` lump: patch-name count then that many 8-byte names.
+pub fn parse_pnames(data: &[u8]) -> Result<Vec<[u8; 8]>, WadError> {
+    if data.len() < 4 {
+        return Err(WadError::UnexpectedEof {
+            offset: 0,
+            needed: 4,
+        });
+    }
+    let count = u32::from_le_bytes(data[0..4].try_into().expect("4 bytes")) as usize;
+    let mut names = Vec::with_capacity(count);
+    let mut r = LeReader::new(&data[4..]);
+    for _ in 0..count {
+        names.push(texture_name(&mut r)?);
+    }
+    Ok(names)
+}
+
+/// Parses a `TEXTURE1` or `TEXTURE2` lump (the two share one format):
+/// texture count, per-texture offsets, then variable-length definitions.
+pub fn parse_textures(data: &[u8]) -> Result<Vec<TextureDef>, WadError> {
+    if data.len() < 4 {
+        return Err(WadError::UnexpectedEof {
+            offset: 0,
+            needed: 4,
+        });
+    }
+    let count = u32::from_le_bytes(data[0..4].try_into().expect("4 bytes")) as usize;
+    let table_end = 4 + count * 4;
+    if table_end > data.len() {
+        return Err(WadError::UnexpectedEof {
+            offset: 0,
+            needed: table_end,
+        });
+    }
+    let mut offsets = Vec::with_capacity(count);
+    let mut r = LeReader::new(&data[4..table_end]);
+    for index in 0..count {
+        let offset = r.read_u32()? as usize;
+        if offset < table_end || offset > data.len() {
+            return Err(WadError::TextureOffsetOutOfRange {
+                index,
+                offset,
+                data_len: data.len(),
+            });
+        }
+        offsets.push(offset);
+    }
+
+    let mut out = Vec::with_capacity(count);
+    for offset in offsets {
+        let mut r = LeReader::new(&data[offset..]);
+        let name = texture_name(&mut r)?;
+        let masked = r.read_i32()? != 0;
+        let width = r.read_i16()?;
+        let height = r.read_i16()?;
+        let _unused = r.read_i16()?; // columndirectory, obsolete
+        let patch_count = r.read_i16()? as usize;
+        let mut patches = Vec::with_capacity(patch_count);
+        for _ in 0..patch_count {
+            patches.push(TexturePatch {
+                origin_x: r.read_i16()?,
+                origin_y: r.read_i16()?,
+                patch: r.read_u16()?,
+                step_dir: r.read_u16()?,
+                colormap: r.read_u16()?,
+            });
+        }
+        out.push(TextureDef {
+            name,
+            masked,
+            width,
+            height,
+            patches,
+        });
+    }
+    Ok(out)
 }
 
 /// One `VERTEXES` record: 4 bytes.
@@ -317,8 +425,8 @@ pub fn parse_sectors(data: &[u8]) -> Result<Vec<MapSector>, WadError> {
         out.push(MapSector {
             floor_height: r.read_i16()?,
             ceiling_height: r.read_i16()?,
-            floor_flat: texture_name(&mut r),
-            ceiling_flat: texture_name(&mut r),
+            floor_flat: texture_name(&mut r)?,
+            ceiling_flat: texture_name(&mut r)?,
             light_level: r.read_i16()?,
             special: r.read_u16()?,
             tag: r.read_u16()?,
