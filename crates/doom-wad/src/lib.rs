@@ -7,6 +7,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod map;
+
 use std::fmt;
 
 /// Failure modes of WAD and lump reading. Errors carry enough context to name
@@ -26,6 +28,10 @@ pub enum WadError {
     LumpNotFound { name: String },
     /// The lump's payload range extends beyond the end of the file.
     LumpOutOfRange { name: String },
+    /// Record-based lump data does not hold a whole number of records:
+    /// `record_size` is the fixed record width, `data_len` the actual byte
+    /// count.
+    TruncatedRecordData { record_size: usize, data_len: usize },
 }
 
 impl fmt::Display for WadError {
@@ -50,6 +56,14 @@ impl fmt::Display for WadError {
             WadError::LumpOutOfRange { name } => {
                 write!(f, "lump {name:?} extends beyond the end of its WAD file")
             }
+            WadError::TruncatedRecordData {
+                record_size,
+                data_len,
+            } => write!(
+                f,
+                "record data of {data_len} bytes is not a multiple of the \
+                 {record_size}-byte record size"
+            ),
         }
     }
 }
