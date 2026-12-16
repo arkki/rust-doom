@@ -154,25 +154,32 @@ Each milestone ends with its acceptance criteria met, all checkboxes ticked,
 Status: in progress.
 
 - [x] Install `rustc` + `cargo` 1.100.1 from Debian packages (done
-  2026-12-16; blocked tool downloads are not needed).
-- [ ] `rust-toolchain.toml` pinning `1.100.1` at the workspace root.
-- [ ] Determine the newest stable edition that 1.100.1 supports and pin it in
+  2026-12-16; blocked tool downloads are not needed). `rustfmt` and
+  `rust-clippy` (1.100.1-3) also come from Debian, not rustup.
+- [x] `rust-toolchain.toml` pinning `1.100.1` at the workspace root.
+- [x] Determine the newest stable edition that 1.100.1 supports and pin it in
   the workspace manifest; record the choice in §9 (change log).
-- [ ] Cargo workspace `crates/` with members `doom-wad`, `doom-core`,
+  **Result: edition 2024** (1.100.1 stable editions are 2015/2018/2021/2024).
+- [x] Cargo workspace `crates/` with members `doom-wad`, `doom-core`,
   `doom-render`, `doom-ui`, `doom-platform`, `doom-headless`, `doom`. The
   `doom-platform-sdl` crate is created only when M7 starts (it would otherwise
-  break resolution while crates.io is blocked).
-- [ ] Every crate root carries `#![forbid(unsafe_code)]` (ADR decision 11).
-- [ ] `rustfmt.toml` at the workspace root; `scripts/check.sh` runs
+  break resolution while crates.io is blocked). Architecture dependencies are
+  declared in the manifests and referenced with `use <dep> as _;` so the
+  graph is visible and lint-clean from day one.
+- [x] Every crate root carries `#![forbid(unsafe_code)]` (ADR decision 11),
+  enforced both in source and via the workspace lints table.
+- [x] `rustfmt.toml` at the workspace root; `scripts/check.sh` runs
   `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
-  and `cargo test --workspace`. No new tools (`just`, `make`) are added.
-- [ ] `.github/workflows/ci.yml` running the same three commands, plus a
-  licence-compatibility check step that scans declared dependencies (it is a
-  no-op while there are none, and becomes meaningful at M7).
-- [ ] `crates/doom/README.md` one paragraph on the current runnable state.
+  and `cargo test --workspace`, plus a floating-point grep over
+  `doom-core`/`doom-render`. No new tools (`just`, `make`) are added.
+- [x] `.github/workflows/ci.yml` running `scripts/check.sh` with the pinned
+  toolchain, plus a licence-compatibility check step in the script that
+  scans declared dependencies (no-op while there are none, meaningful at M7).
+- [x] `crates/doom/README.md` one paragraph on the current runnable state.
 
 Acceptance: `scripts/check.sh` passes on a fresh clone with **zero external
-dependencies**; `git push` succeeds.
+dependencies** — verified locally on 2026-12-16; `git push` is pending the
+fine-grained PAT gaining **Contents: read/write** (see §9, 2026-12-16).
 
 ### M1 — doom-wad: container, lumps, fixtures
 
@@ -370,6 +377,23 @@ check enforces GPL-2 compatibility.
 
 ## 5. Testing and quality gates (implements ADR decision 14)
 
+**TDD policy.** Development follows red → green → refactor:
+
+1. For every new behaviour, write the test **first**, run it, and see it fail
+   for the right reason (red).
+2. Write the minimum implementation that makes it pass (green). No extra
+   features beyond what a test demands.
+3. Refactor both together, keeping tests green.
+4. Commit on green (a commit therefore always contains its tests); the red
+   run is part of development, never committed.
+
+Tests target the **public API** through integration tests in
+`crates/<crate>/tests/`, so they pin behaviour, not implementation. Private
+internals are tested directly only where critical and unreachable through the
+public surface (e.g. fixed-point invariants). Golden snapshots and frame
+references (below) are the executable spec for ported behaviour and are
+checked against the Chocolate DOOM reference implementation where possible.
+
 | Test class | Where | Mechanism (stdlib-only) |
 |---|---|---|
 | Unit tests | every crate | `cargo test` |
@@ -447,3 +471,13 @@ New, raised by this plan:
   DOOM 3.1.1 @ `a2dfd51` vendored, repository is SHA-256 and cloned from
   `arkki/rust-doom`); architecture summary, file mapping, milestones M0–M7,
   testing, commit protocol, open questions written.
+- 2026-12-16 — M0 executed: workspace scaffolded with seven crates, edition
+  **2024** pinned (newest stable for 1.100.1), `#![forbid(unsafe_code)]` in
+  every crate root and the workspace lints table, `scripts/check.sh` and CI
+  wired. `rustfmt`/`rust-clippy` come from Debian packages (1.100.1-3), not
+  rustup. M0 acceptance pending only on `git push`: the fine-grained PAT in
+  the workspace is **read-only** ("Resource not accessible by personal
+  access token" on API writes; `push: true` from `/repos` is the user's
+  permission, not the token's). Token needs **Contents: read/write**.
+- 2026-12-16 — added the TDD policy to §5 (red → green → refactor, tests on
+  the public API, commit on green) before starting M1.
