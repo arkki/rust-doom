@@ -178,8 +178,8 @@ Status: in progress.
 - [x] `crates/doom/README.md` one paragraph on the current runnable state.
 
 Acceptance: `scripts/check.sh` passes on a fresh clone with **zero external
-dependencies** — verified locally on 2026-12-16; `git push` is pending the
-fine-grained PAT gaining **Contents: read/write** (see §9, 2026-12-16).
+dependencies**; `git push` succeeds. Verified in full on 2026-12-16 after the
+PAT gained Contents: read/write — twelve commits pushed to `origin/main`.
 
 ### M1 — doom-wad: container, lumps, fixtures
 
@@ -489,3 +489,5 @@ New, raised by this plan:
   `crates/doom-wad/tests/` against the public API only. A `pipefail` bug in
   the licence-scan placeholder of `scripts/check.sh` was fixed. Still
   blocked: git push (read-only PAT).
+- 2026-12-16 — PAT updated with Contents: read/write by the owner; the whole
+  backlog pushed to `origin/main`. M0 acceptance now fully met.
