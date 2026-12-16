@@ -17,6 +17,11 @@ pub enum WadError {
     /// position where the read started; `needed` is how many more bytes it
     /// wanted. The reader position is unchanged after this error.
     UnexpectedEof { offset: usize, needed: usize },
+    /// The WAD identification is neither `IWAD` nor `PWAD`.
+    UnsupportedMagic(String),
+    /// The lump directory does not lie inside the file: `offset` is the
+    /// directory start, `entries` the claimed lump count.
+    DirectoryOutOfRange { offset: usize, entries: usize },
 }
 
 impl fmt::Display for WadError {
@@ -28,6 +33,15 @@ impl fmt::Display for WadError {
                     "unexpected end of data at byte {offset} (needed {needed} more)"
                 )
             }
+            WadError::UnsupportedMagic(magic) => write!(
+                f,
+                "not a WAD file: unknown identification {magic:?} (expected IWAD or PWAD)"
+            ),
+            WadError::DirectoryOutOfRange { offset, entries } => write!(
+                f,
+                "lump directory ({entries} entries) starting at byte {offset} lies \
+                 outside the file"
+            ),
         }
     }
 }
@@ -117,5 +131,98 @@ impl<'a> LeReader<'a> {
         self.need(n)?;
         self.pos += n;
         Ok(())
+    }
+}
+
+/// One entry of a WAD lump directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LumpInfo {
+    name: String,
+    offset: u32,
+    size: u32,
+}
+
+impl LumpInfo {
+    /// Lump name with null padding removed, ASCII uppercase as stored.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Byte offset of the lump payload within its WAD file.
+    pub fn offset(&self) -> u32 {
+        self.offset
+    }
+
+    /// Lump payload size in bytes.
+    pub fn size(&self) -> u32 {
+        self.size
+    }
+}
+
+/// A parsed WAD file: header, lump directory and payload bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WadArchive {
+    data: Vec<u8>,
+    lumps: Vec<LumpInfo>,
+}
+
+impl WadArchive {
+    /// Parses a WAD image from bytes: header magic, lump count and directory
+    /// location are validated before the directory is read.
+    pub fn from_bytes(data: &[u8]) -> Result<WadArchive, WadError> {
+        if data.len() < 12 {
+            return Err(WadError::UnexpectedEof {
+                offset: 0,
+                needed: 12,
+            });
+        }
+        let magic_bytes = &data[0..4];
+        if magic_bytes != b"IWAD" && magic_bytes != b"PWAD" {
+            return Err(WadError::UnsupportedMagic(
+                String::from_utf8_lossy(magic_bytes).into_owned(),
+            ));
+        }
+        let numlumps = u32::from_le_bytes(data[4..8].try_into().expect("4 bytes"));
+        let tableofs = u32::from_le_bytes(data[8..12].try_into().expect("4 bytes"));
+
+        let dir_len = (numlumps as usize)
+            .checked_mul(16)
+            .expect("lump count overflow is rejected below by the range check");
+        let dir_end = (tableofs as usize)
+            .checked_add(dir_len)
+            .expect("directory end overflow");
+        if dir_end > data.len() {
+            return Err(WadError::DirectoryOutOfRange {
+                offset: tableofs as usize,
+                entries: numlumps as usize,
+            });
+        }
+
+        let mut lumps = Vec::with_capacity(numlumps as usize);
+        let mut r = LeReader::new(&data[tableofs as usize..dir_end]);
+        for _ in 0..numlumps {
+            let offset = r.read_u32()?;
+            let size = r.read_u32()?;
+            let raw_name = r.take(8)?;
+            let end = raw_name
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(raw_name.len());
+            lumps.push(LumpInfo {
+                name: String::from_utf8_lossy(&raw_name[..end]).into_owned(),
+                offset,
+                size,
+            });
+        }
+
+        Ok(WadArchive {
+            data: data.to_vec(),
+            lumps,
+        })
+    }
+
+    /// The lump directory, in file order.
+    pub fn lumps(&self) -> &[LumpInfo] {
+        &self.lumps
     }
 }
