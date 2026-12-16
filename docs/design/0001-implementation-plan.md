@@ -143,3 +143,103 @@ platform: Frame + palette → RGBA → window (M7) or file/headless (M0–M6)
   panic (also under fuzz tests).
 - Function names may keep Doom vocabulary (`P_UseLines` →
   `World::use_lines`) but follow Rust naming conventions.
+
+## 4. Milestones
+
+Each milestone ends with its acceptance criteria met, all checkboxes ticked,
+`cargo test` green, and the design doc updated.
+
+### M0 — Toolchain and workspace scaffolding
+
+Status: in progress.
+
+- [x] Install `rustc` + `cargo` 1.100.1 from Debian packages (done
+  2026-12-16; blocked tool downloads are not needed).
+- [ ] `rust-toolchain.toml` pinning `1.100.1` at the workspace root.
+- [ ] Determine the newest stable edition that 1.100.1 supports and pin it in
+  the workspace manifest; record the choice in §9 (change log).
+- [ ] Cargo workspace `crates/` with members `doom-wad`, `doom-core`,
+  `doom-render`, `doom-ui`, `doom-platform`, `doom-headless`, `doom`. The
+  `doom-platform-sdl` crate is created only when M7 starts (it would otherwise
+  break resolution while crates.io is blocked).
+- [ ] Every crate root carries `#![forbid(unsafe_code)]` (ADR decision 11).
+- [ ] `rustfmt.toml` at the workspace root; `scripts/check.sh` runs
+  `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+  and `cargo test --workspace`. No new tools (`just`, `make`) are added.
+- [ ] `.github/workflows/ci.yml` running the same three commands, plus a
+  licence-compatibility check step that scans declared dependencies (it is a
+  no-op while there are none, and becomes meaningful at M7).
+- [ ] `crates/doom/README.md` one paragraph on the current runnable state.
+
+Acceptance: `scripts/check.sh` passes on a fresh clone with **zero external
+dependencies**; `git push` succeeds.
+
+### M1 — doom-wad: container, lumps, fixtures
+
+The data boundary of the engine. Everything here is plain data + bounded
+readers (ADR decisions 6, 11).
+
+- [ ] Bounds-checked little-endian reader module: `read_u8/u16/u32/i16/i32`,
+  `take(n)`, `skip(n)`, offsets tracked for error messages. Every out-of-range
+  read is an `Err`, never a panic.
+- [ ] `WadArchive::open`: header (`IWAD`/`PWAD`), lump count and directory
+  offset sanity-checked against file size; lump directory parsed.
+- [ ] `WadSet` holding one or more archives with **reverse load order**
+  lookup, so later files override earlier lumps (ADR decision 6).
+- [ ] `WadError` with variants carrying the lump name and byte offset;
+  `Display` messages name the offending lump. No `unwrap` outside tests.
+- [ ] Map lump parsers, field by field, each field validated where the format
+  allows it (e.g. linedef vertex indices within bounds; sector tag/height
+  ranges are raw values, not validated):
+  `THINGS`, `LINEDEFS`, `SIDEDEFS`, `VERTEXES`, `SEGS`, `SSECTORS`, `NODES`,
+  `SECTORS`, `REJECT` (size = ceil(sectors²/8), lazily materialised),
+  `BLOCKMAP` (offsets table as-is).
+- [ ] Resource parsers: `PNAMES`, `TEXTURE1`/`TEXTURE2` (texture definitions
+  with patch references), `patch_t` decoding, `PLAYPAL` (14 palettes),
+  `COLORMAP` (34 colormaps).
+- [ ] Test support: a programmatic WAD **builder** (pure Rust, in
+  `crates/doom-wad/tests/support/`) able to write valid and deliberately
+  malformed WADs.
+- [ ] Fixture WADs committed under `assets/tests/` (ADR decision 14), each
+  tiny and hand-built with the builder, no id assets:
+  `empty.wad`, `one-room.wad`, `door.wad`, `lift.wad`, `teleport.wad`,
+  `switch.wad`, `texture-override-pwad.wad`, `malformed-lump.wad`.
+- [ ] Fuzz-style test: deterministic xorshift PRNG mutates valid fixture bytes
+  (bit flips, truncation, length-field corruption) and the full parse runs;
+  assert **no panic, no hang** across ≥ 10 000 seeded iterations.
+
+Acceptance: all fixtures parse; every malformed case returns `Err` naming the
+lump; fuzz test passes; `doom-wad` has no dependencies.
+
+### M2 — doom-core: math, data model, events, level build
+
+- [ ] `Fixed(i32)`: wrapping add/sub, mul and div matching `m_fixed.c`
+  semantics exactly (mul/div go through 64-bit intermediates, then shift;
+  documented and unit-tested against C-computed reference values).
+- [ ] `Angle(u32)` with `to_fixed`/`from_fixed`; masks like the original.
+- [ ] Trig tables ported from `tables.c`: `finesine`/`finecosine`
+  (`sintable` shifted by ANG90), `finetangent`. Generate at startup with the
+  same algorithm/arrays as upstream; a unit test compares a spread of sampled
+  values against the original table values recorded in the test.
+- [ ] RNG port of `m_random.c`: the 256-byte random table, `P_Random`
+  semantics, state inside game state (ADR decision 3). No `rand` crate.
+- [ ] `Arena<T>` + `Handle<T>`: typed slab with generation counters, removal
+  invalidates old handles, iteration order stable; unit tests for reuse and
+  stale-handle rejection (ADR decision 4).
+- [ ] `Event` enum and input state; `TickCommand` (port of `ticcmd_t`:
+  forward/side/up move, angle turn, buttons) built from input state by the
+  game, one per player per tick (ADR decision 8).
+- [ ] Level build: from M1 map structs into a `Level` — sectors, lines,
+  sides, vertices in plain `Vec`s; mobj/start positions; blockmap for
+  collision queries; nodes/segs/ssectors kept for the renderer; `REJECT`
+  kept raw.
+- [ ] `Game`/`World` struct owning everything mutable (no globals), with
+  `load_level`, `tick(commands)` entry points; `Thinker` enum skeleton with
+  `Mobj` only, other kinds filled in M3.
+- [ ] Serialization-ready: `Game` state can be written to and read back from a
+  canonical byte form (ad-hoc encoder, no serde) — prototype of the own save
+  format, final format deferred to ADR 0003.
+
+Acceptance: a fixture level (`one-room.wad`) loads into arenas twice and both
+canonical serializations are byte-identical; fixed-point and table tests pass;
+`doom-core` depends only on `doom-wad` and std.
