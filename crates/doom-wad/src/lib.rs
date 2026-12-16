@@ -32,6 +32,11 @@ pub enum WadError {
     /// `record_size` is the fixed record width, `data_len` the actual byte
     /// count.
     TruncatedRecordData { record_size: usize, data_len: usize },
+    /// The BLOCKMAP offset table or its claimed block lists extend beyond
+    /// the lump: `needed` bytes required, `data_len` available.
+    BlockmapOutOfRange { needed: usize, data_len: usize },
+    /// A BLOCKMAP block's line list never stores its `0xFFFF` terminator.
+    BlockmapUnterminated { block: usize },
 }
 
 impl fmt::Display for WadError {
@@ -64,6 +69,13 @@ impl fmt::Display for WadError {
                 "record data of {data_len} bytes is not a multiple of the \
                  {record_size}-byte record size"
             ),
+            WadError::BlockmapOutOfRange { needed, data_len } => write!(
+                f,
+                "BLOCKMAP needs {needed} bytes but the lump holds only {data_len}"
+            ),
+            WadError::BlockmapUnterminated { block } => {
+                write!(f, "BLOCKMAP block {block} has no 0xFFFF terminator")
+            }
         }
     }
 }

@@ -326,3 +326,100 @@ pub fn parse_sectors(data: &[u8]) -> Result<Vec<MapSector>, WadError> {
     }
     Ok(out)
 }
+
+/// A parsed `BLOCKMAP` lump: collision grid header and per-block line
+/// lists, fully validated at parse time so a malformed blockmap fails at
+/// load, never mid-game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockMap {
+    /// Grid origin X in 16.16 fixed world units.
+    pub origin_x: i16,
+    /// Grid origin Y in 16.16 fixed world units.
+    pub origin_y: i16,
+    /// Grid width in blocks.
+    pub columns: u16,
+    /// Grid height in blocks.
+    pub rows: u16,
+    blocks: Vec<Vec<u16>>,
+}
+
+impl BlockMap {
+    /// Line numbers of the lines that pass through this block, in stored
+    /// order, or `None` if the block is empty. Indices are column-major as
+    /// stored: `block_lines(column, row)`.
+    pub fn block_lines(&self, column: u16, row: u16) -> Result<Option<&[u16]>, WadError> {
+        if column >= self.columns || row >= self.rows {
+            return Err(WadError::BlockmapOutOfRange {
+                needed: (row as usize * self.columns as usize + column as usize) + 1,
+                data_len: self.blocks.len(),
+            });
+        }
+        let index = row as usize * self.columns as usize + column as usize;
+        match &self.blocks[index][..] {
+            [] => Ok(None),
+            lines => Ok(Some(lines)),
+        }
+    }
+}
+
+/// Parses a `BLOCKMAP` lump: header, offset table and every block's line
+/// list (each terminated by `0xFFFF`).
+pub fn parse_blockmap(data: &[u8]) -> Result<BlockMap, WadError> {
+    if data.len() < 8 {
+        return Err(WadError::UnexpectedEof {
+            offset: 0,
+            needed: 8,
+        });
+    }
+    let mut header = LeReader::new(&data[0..8]);
+    let origin_x = header.read_i16()?;
+    let origin_y = header.read_i16()?;
+    let columns = header.read_u16()?;
+    let rows = header.read_u16()?;
+
+    let block_count = columns as usize * rows as usize;
+    let table_len = block_count * 2;
+    let table_end = 8 + table_len;
+    if table_end > data.len() {
+        return Err(WadError::BlockmapOutOfRange {
+            needed: table_end,
+            data_len: data.len(),
+        });
+    }
+
+    let mut offsets = Vec::with_capacity(block_count);
+    let mut r = LeReader::new(&data[8..table_end]);
+    for _ in 0..block_count {
+        offsets.push(r.read_u16()? as usize);
+    }
+
+    let mut blocks = Vec::with_capacity(block_count);
+    for (index, &offset) in offsets.iter().enumerate() {
+        if offset > data.len() {
+            return Err(WadError::BlockmapOutOfRange {
+                needed: offset,
+                data_len: data.len(),
+            });
+        }
+        let mut r = LeReader::new(&data[offset..]);
+        let mut lines = Vec::new();
+        loop {
+            match r.read_u16()? {
+                0xFFFF => break,
+                line => lines.push(line),
+            }
+            if offset + lines.len() * 2 + 2 > data.len() {
+                return Err(WadError::BlockmapUnterminated { block: index });
+            }
+        }
+        blocks.push(lines);
+    }
+
+    Ok(BlockMap {
+        origin_x,
+        origin_y,
+        columns,
+        rows,
+        blocks,
+    })
+}
