@@ -367,3 +367,83 @@ the ADR 0002 spike:
 
 Acceptance: windowed play of a fixture WAD with sound on Linux; CI licence
 check enforces GPL-2 compatibility.
+
+## 5. Testing and quality gates (implements ADR decision 14)
+
+| Test class | Where | Mechanism (stdlib-only) |
+|---|---|---|
+| Unit tests | every crate | `cargo test` |
+| WAD parsing / malformed input | doom-wad | deterministic xorshift-mutated fixture bytes, ≥ 10 000 iterations, no panic/hang |
+| Golden tick | doom-core | recorded `TickCommand` sequences + canonical state serialization snapshots |
+| Golden frames | doom-render, doom-ui | fixed viewpoint/tick/state → raw 320×200 byte comparison against committed references |
+| Relaxed limits | doom-render | synthetic wide fixture exceeding original visplane/drawseg limits |
+| Demo determinism | doom-headless | record→playback byte-identical round-trip |
+
+Quality gates, all enforced by `scripts/check.sh` and CI:
+
+- `cargo fmt --check`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo test --workspace`
+- `#![forbid(unsafe_code)]` in every crate root (compile-time)
+- no floating point in `doom-core` and `doom-render` (review rule; grep check
+  in `scripts/check.sh`)
+- licence scan of declared dependencies (no-op until M7, then enforced)
+
+Blessing rules: golden snapshots and frame references regenerate only through
+the explicit bless flag, and the regeneration commit must contain the reason
+(game rule intentionally changed / renderer fix). Silent regeneration is not
+accepted.
+
+## 6. Commit protocol
+
+- Conventional commits: `feat(scope): …`, `fix(scope): …`, `test: …`,
+  `docs: …`, `chore: …`; scope is the crate name without the `doom-` prefix.
+- One commit per logical unit (a checkbox or a tight group); the design doc
+  checkbox is ticked in the same commit.
+- Push to `origin main` at the end of every working session.
+- The ADR directory is never modified.
+
+## 7. Milestone dependency summary
+
+```
+M0 scaffolding
+ └─ M1 doom-wad ── M2 core math/data/level ── M3 simulation ─┐
+                                                             ├─ M6 binaries/replay
+                              M4 renderer ── M5 UI ──────────┘
+M7 platform/SDL/audio — blocked on crates.io; ADR 0002 spike first
+```
+
+M4 may start as soon as M2 lands (it reads level data, not live game
+logic); M5 needs M4's `Frame`.
+
+## 8. Open questions
+
+Carried from ADR 0001 (not restated here unless new light was shed):
+
+1. GPL-2-only vs GPL-2-or-later — unchanged, repo file is GPL-2.
+2. Crates.io acquisition — being worked host-side; see §2 for live status.
+3. Line-special and sector-effect coverage — the checklist lives in
+   `crates/doom-core/SPECIALS.md` from M3 onward.
+4. Node builder for WADs without `NODES` — unchanged; deferred.
+
+New, raised by this plan:
+
+- **DeHackEd lumps.** Older custom WADs commonly ship a `DEHACKED` lump;
+  Chocolate DOOM ports `deh_*.c` for this. Vanilla-format support implies
+  at least the lump-driven subset. Decide before M3 ends whether the
+  `deh_*` port is in or out of v1 scope.
+- **Chocolate DOOM revision pin.** The reference tree is `master` at
+  `a2dfd51` (3.1.1, vendored 2026-12-16). Confirm this pin is acceptable as
+  the sole porting source, or whether a tagged release should be re-vendored
+  instead.
+- **Reference frame eyeballing.** Golden frame references must be visually
+  confirmed correct once by a human before they become the lock step for
+  the renderer; decide who reviews M4 references.
+
+## 9. Change log
+
+- 2026-12-16 — created the plan; environment verified (toolchain 1.100.1 via
+  apt, crates.io blocked at the sandbox proxy, GitHub reachable, Chocolate
+  DOOM 3.1.1 @ `a2dfd51` vendored, repository is SHA-256 and cloned from
+  `arkki/rust-doom`); architecture summary, file mapping, milestones M0–M7,
+  testing, commit protocol, open questions written.
