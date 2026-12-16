@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/doom-wad",
+    "crates/doom-core",
+    "crates/doom-render",
+    "crates/doom-ui",
+    "crates/doom-platform",
+    "crates/doom-headless",
+    "crates/doom",
+    # "crates/doom-platform-sdl" is added when milestone M7 starts
+    # (docs/design/0001-implementation-plan.md).
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# Open question 1 (ADR 0001) on "version 2 only or version 2 or later" is
+# unresolved; the repository licence file is GPL version 2, so the SPDX tag
+# says version 2 only until a new ADR decides otherwise.
+license = "GPL-2.0-only"
+repository = "https://github.com/arkki/rust-doom"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

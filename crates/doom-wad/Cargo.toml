@@ -1,0 +1,12 @@
+[package]
+name = "doom-wad"
+description = "WAD container, lump directory and classic DOOM data parsers"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

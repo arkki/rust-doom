@@ -1,0 +1,13 @@
+[package]
+name = "doom-render"
+description = "Software world renderer into a 320x200 indexed framebuffer"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+doom-core = { path = "../doom-core" }

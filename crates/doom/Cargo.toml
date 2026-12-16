@@ -1,0 +1,16 @@
+[package]
+name = "doom"
+description = "Desktop executable and command line"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+doom-core = { path = "../doom-core" }
+doom-render = { path = "../doom-render" }
+doom-ui = { path = "../doom-ui" }
+doom-platform = { path = "../doom-platform" }

@@ -1,0 +1,14 @@
+[package]
+name = "doom-ui"
+description = "Status bar, HUD, menus, automap, intermission and finale"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+doom-core = { path = "../doom-core" }
+doom-render = { path = "../doom-render" }

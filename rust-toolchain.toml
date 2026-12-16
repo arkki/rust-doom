@@ -1,0 +1,6 @@
+# Pinned toolchain (ADR 0001, decision 16).
+# Installed via Debian packages in the sandbox; rust-toolchain.toml is a
+# no-op there (no rustup) but documents the requirement for other machines
+# and CI.
+[toolchain]
+channel = "1.100.1"

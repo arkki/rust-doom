@@ -1,0 +1,15 @@
+[package]
+name = "doom-platform"
+description = "Platform trait, engine-neutral event types and configuration"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+doom-core = { path = "../doom-core" }
+doom-render = { path = "../doom-render" }
+doom-ui = { path = "../doom-ui" }

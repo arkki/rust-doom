@@ -1,0 +1,13 @@
+[package]
+name = "doom-core"
+description = "DOOM simulation: world, players, thinkers, game loop"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+doom-wad = { path = "../doom-wad" }
