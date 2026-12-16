@@ -256,3 +256,34 @@ impl WadArchive {
         Ok(&self.data[start..end])
     }
 }
+
+/// One or more WAD files searched as a set, in load order.
+///
+/// Lumps are looked up from the last file backwards, so a later file
+/// overrides earlier lumps — how custom content replaces stock content
+/// (ADR 0001, decision 6).
+pub struct WadSet {
+    archives: Vec<WadArchive>,
+}
+
+impl WadSet {
+    /// Builds a set from archives given in load order (first file first).
+    pub fn from_archives(archives: Vec<WadArchive>) -> Result<WadSet, WadError> {
+        Ok(WadSet { archives })
+    }
+
+    /// Returns the payload of the first lump with this name, searching from
+    /// the last loaded file backwards.
+    pub fn lump_data(&self, name: &str) -> Result<&[u8], WadError> {
+        for archive in self.archives.iter().rev() {
+            match archive.lump_data(name) {
+                Ok(data) => return Ok(data),
+                Err(WadError::LumpNotFound { name: _ }) => continue,
+                Err(other) => return Err(other),
+            }
+        }
+        Err(WadError::LumpNotFound {
+            name: name.to_string(),
+        })
+    }
+}
