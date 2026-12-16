@@ -8,9 +8,11 @@
 #![forbid(unsafe_code)]
 
 pub use patch::{Patch, PatchRun, parse_patch};
+pub use writer::WadWriter;
 
 pub mod map;
 pub mod patch;
+pub mod writer;
 
 use std::fmt;
 
@@ -54,6 +56,8 @@ pub enum WadError {
     },
     /// A patch has non-positive width or height.
     InvalidPatchDimensions { width: i16, height: i16 },
+    /// A lump name is longer than eight bytes or has non-printable bytes.
+    InvalidLumpName { name: String },
 }
 
 impl fmt::Display for WadError {
@@ -114,6 +118,11 @@ impl fmt::Display for WadError {
             WadError::InvalidPatchDimensions { width, height } => {
                 write!(f, "patch dimensions {width}x{height} are not positive")
             }
+            WadError::InvalidLumpName { name } => write!(
+                f,
+                "lump name {name:?} is longer than eight bytes or has \
+                 non-printable bytes"
+            ),
         }
     }
 }

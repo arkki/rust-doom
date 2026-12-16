@@ -448,6 +448,15 @@ logic); M5 needs M4's `Frame`.
 
 ## 8. Open questions
 
+Standing preference added 2026-12-16 by the owner: **avoid third-party
+crates wherever possible**. M0–M6 already run with zero dependencies. For
+M7, the spike must first evaluate a stdlib-only platform backend (e.g. the
+X11 wire protocol over the Unix socket, ALSA through direct FFI, hand-rolled
+MIDI synthesis) before considering SDL crates; a dependency is introduced
+only if it is demonstrably smaller in risk and effort than building the
+subsystem on std. This strengthens, and does not change, the ADR 0001
+licence rules (decision 12).
+
 Carried from ADR 0001 (not restated here unless new light was shed):
 
 1. GPL-2-only vs GPL-2-or-later — unchanged, repo file is GPL-2.
