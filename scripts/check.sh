@@ -20,9 +20,13 @@ fi
 
 echo "== licence scan (dependencies)"
 # No external dependencies yet; the scan becomes meaningful at milestone M7.
-if cargo tree --workspace -e normal --depth 1 2>/dev/null | grep -vqE 'doom|^$'; then :; fi
-cargo tree --workspace -e normal | grep -E '^\S' | grep -vE 'doom|workspace' | while read -r dep; do
-    echo "external dependency: $dep"
-done
+# Lines that are not our own workspace crates are external dependencies and
+# must be audited for GPL-2 compatibility (ADR 0001, decision 12).
+external=$(cargo tree --workspace -e normal --prefix none 2>/dev/null \
+    | grep -vE '^doom(-[a-z]+)? v[0-9]' || true)
+if [ -n "$external" ]; then
+    echo "external dependencies to audit for GPL-2 compatibility:"
+    echo "$external"
+fi
 
 echo "all checks passed"
