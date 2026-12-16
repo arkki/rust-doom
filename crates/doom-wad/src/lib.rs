@@ -22,6 +22,10 @@ pub enum WadError {
     /// The lump directory does not lie inside the file: `offset` is the
     /// directory start, `entries` the claimed lump count.
     DirectoryOutOfRange { offset: usize, entries: usize },
+    /// No lump with this name exists.
+    LumpNotFound { name: String },
+    /// The lump's payload range extends beyond the end of the file.
+    LumpOutOfRange { name: String },
 }
 
 impl fmt::Display for WadError {
@@ -42,6 +46,10 @@ impl fmt::Display for WadError {
                 "lump directory ({entries} entries) starting at byte {offset} lies \
                  outside the file"
             ),
+            WadError::LumpNotFound { name } => write!(f, "no lump named {name:?}"),
+            WadError::LumpOutOfRange { name } => {
+                write!(f, "lump {name:?} extends beyond the end of its WAD file")
+            }
         }
     }
 }
@@ -224,5 +232,27 @@ impl WadArchive {
     /// The lump directory, in file order.
     pub fn lumps(&self) -> &[LumpInfo] {
         &self.lumps
+    }
+
+    /// Returns the payload bytes of the lump with this exact name, or an
+    /// error naming the lump. Lumps whose stored range falls outside the
+    /// file are rejected at access time, not at load time, matching the
+    /// lenient behaviour of the original loader.
+    pub fn lump_data(&self, name: &str) -> Result<&[u8], WadError> {
+        let Some(info) = self.lumps.iter().find(|l| l.name == name) else {
+            return Err(WadError::LumpNotFound {
+                name: name.to_string(),
+            });
+        };
+        let start = info.offset as usize;
+        let end = start
+            .checked_add(info.size as usize)
+            .expect("lump end overflow");
+        if end > self.data.len() {
+            return Err(WadError::LumpOutOfRange {
+                name: name.to_string(),
+            });
+        }
+        Ok(&self.data[start..end])
     }
 }
