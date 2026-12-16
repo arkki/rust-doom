@@ -243,3 +243,127 @@ lump; fuzz test passes; `doom-wad` has no dependencies.
 Acceptance: a fixture level (`one-room.wad`) loads into arenas twice and both
 canonical serializations are byte-identical; fixed-point and table tests pass;
 `doom-core` depends only on `doom-wad` and std.
+
+### M3 — Simulation: thinkers, interaction, specials, game loop
+
+The largest milestone; ported from `p_*.c` and `g_game.c` in Chocolate DOOM.
+Order matters: traversal and collision first, then objects, then specials,
+then the ticker.
+
+- [ ] `p_maputl` port: `PointInSubsector`, blockmap iteration, mobj movement
+  helpers, line/side lookup utilities.
+- [ ] `p_map` port: `use_lines`, `check_position`, radius attack, cross-line
+  and cross-special triggering, sight (from `p_sight.c`).
+- [ ] `p_mobj` port: mobj states/frames (`info.c` tables as static data),
+  spawn/remove against `Arena<Mobj>`, radius/flags.
+- [ ] `p_user` port: player movement incl. friction; `p_pspr` weapon
+  animation and firing on the player's own thinker.
+- [ ] `p_enemy` port: AI movement, targeting, attacks, missile spawning.
+- [ ] `p_inter` port: damage, item pickup, ammo/weapons/keys tables;
+  balance constants as named constants, not magic numbers.
+- [ ] Specials and sector effects (checklist for ADR open question 3):
+  `p_spec`, `p_doors`, `p_ceilng`, `p_floor`, `p_plats`, `p_lights`,
+  `p_switch`, `p_telept`. Maintain the implemented-specials table in
+  `crates/doom-core/SPECIALS.md` — every vanilla line special and sector
+  effect, each with the fixture WAD that exercises it.
+- [ ] `Thinker` enum variants for all the above kinds; tick dispatch,
+  thinkers stored in `Arena<Thinker>` (ADR decision 4).
+- [ ] `g_game` port: `G_Ticker` (input → command → world tick), game state
+  machine (title, level, intermission, finale hooks for M5), respawning;
+  `d_main.c` startup flow as a function of explicit inputs (no SDL).
+- [ ] Golden tick tests (ADR decision 14): for each fixture WAD a recorded
+  `TickCommand` sequence is replayed and the canonical state serialization
+  (M2) compared against a committed snapshot. Snapshots regenerate only via
+  an explicit bless flag and are reviewed in the same commit.
+- [ ] Demo prototype: record `TickCommand`s to a file and play back
+  deterministically (own format; full spec deferred to ADR 0003).
+
+Acceptance: scripted sequences open the door fixture, ride the lift fixture,
+take the teleport fixture and flip the switch fixture, each matching its
+golden snapshot; two identical replays produce byte-identical state;
+`cargo test --workspace` green.
+
+### M4 — doom-render: framebuffer and software world renderer
+
+- [ ] `Frame`: 320×200 indexed framebuffer with column/span write helpers;
+  palette + colormap application (light diminishing) as separate types
+  (ADR decision 7).
+- [ ] 2D primitives ported from `v_video.c`: patch draw, block copy, fill,
+  translation tables — used by the renderer and later by doom-ui.
+- [ ] `r_data` port: texture composition from patches, flats, sprite frames;
+  growable where the original was fixed-size (ADR decision 1).
+- [ ] `r_bsp` port: node/sseg traversal, clip range, drawsegs, solid segs —
+  all growable `Vec`s (no visplane/drawseg limits; the headline "relaxed
+  limits" case, tested with a deliberately wide fixture).
+- [ ] `r_plane` port: visplane rendering via span blitting.
+- [ ] `r_segs`, `r_sky`, `r_things` ports: wall/column rendering, sky,
+  sprite scaling and clipping.
+- [ ] `r_main` port: frame setup, view offsets, one-frame driver;
+  **no floating point anywhere in this crate**.
+- [ ] Frame tests: fixed viewpoint + fixed tick per fixture map → rendered
+  frame compared byte-for-byte against a committed reference (`raw 320×200`
+  files; regenerate only via the bless flag, review in the same commit).
+
+Acceptance: golden frames pass for all fixture maps; a synthetic wide-open
+map exceeding original visplane limits renders correctly; `doom-render`
+depends only on `doom-core` and std.
+
+### M5 — doom-ui: status bar, HUD, menus, automap, screens
+
+- [ ] Text font rendering (Hu font data) and message overlay
+  (`hu_lib`/`hu_stuff` port), headless-safe.
+- [ ] `st_stuff` port: status bar — face, ammo, health, arms, keys, frags —
+  wired to fixture game states.
+- [ ] `m_menu` port: full menu stack driven by `Event`s only.
+- [ ] `am_map` port: automap rendering into the framebuffer.
+- [ ] `wi_stuff` port: intermission screen.
+- [ ] `f_finale` + `f_wipe` ports: finale screens and wipe transition.
+- [ ] Frame tests per screen: fixture state + screen → golden frame.
+
+Acceptance: menu navigation works purely on scripted `Event`s in tests;
+golden frames for status bar, automap, intermission and finale pass.
+
+### M6 — doom-headless and doom binaries: shell, replay, validation
+
+- [ ] `doom-headless` binary: `--wad <file>` (repeatable, reverse order),
+  `--map <name>`, `--play <demo>`, `--record <demo>`, `--ticks <n>`,
+  `--frame-out <dir>`, `--bless`; hand-rolled argument parsing.
+- [ ] Fixed-rate loop on `std::time` (no external timer crate): headless
+  runs as-fast-as-possible or wall-clock 35 Hz (ADR decisions 3, 16).
+- [ ] `doom` binary (v1, stdlib-only): runs a WAD headless and writes
+  rendered frames; windowed mode explicitly deferred to M7.
+- [ ] Replay validation: `--play` a recorded demo, compare final state hash
+  and selected frame digests, exit non-zero on mismatch.
+- [ ] Manual development validation with the shareware `DOOM1.WAD`
+  (workspace-local, never committed): E1M1 loads, ticks, renders plausible
+  frames — a documented smoke-test recipe in the crate README, not a CI test.
+- [ ] `crates/doom-headless/README.md` with runnable examples.
+
+Acceptance: every fixture WAD runs end-to-end headless; demo record→playback
+round-trips byte-identically; shareware smoke test works locally; the whole
+workspace still has zero external dependencies.
+
+### M7 — Platform layer, SDL 3 backend, audio (BLOCKED on crates.io)
+
+Gated on the proxy allowlist taking effect for `crates.io`,
+`index.crates.io`, `static.crates.io` (§2); a checker automation announces
+when unblocked. Work order per ADR decisions 2, 7, 8, 9; crate choices via
+the ADR 0002 spike:
+
+- [ ] Spike: verify the `sdl3` crate (MIT) works on Linux through its safe
+  interface only; write ADR 0002 with crate list and licence audit.
+- [ ] `doom-platform`: `Platform` trait per ADR decision 7, `Event` enum
+  finalisation, configuration file model (defaults in ADR 0004).
+- [ ] `doom-platform-sdl`: window, present (indexed→RGBA + nearest-neighbour
+  scale), input translation, audio sink — the only crate allowed to touch
+  SDL.
+- [ ] `s_sound.c` device side: mixer consuming `SoundCommand`s; MIDI playback
+  through a GPL-2-compatible synthesizer chosen by the spike.
+- [ ] `doom` binary becomes a real windowed game (still `forbid(unsafe)`);
+  headless remains the test path.
+- [ ] Licence audit in CI: every new dependency must be GPL-2 compatible.
+- [ ] Windows build as backend-only work (ADR decision 13) — its own
+  milestone entry once Linux is stable.
+
+Acceptance: windowed play of a fixture WAD with sound on Linux; CI licence
+check enforces GPL-2 compatibility.
