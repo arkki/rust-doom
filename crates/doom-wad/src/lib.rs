@@ -82,6 +82,136 @@ impl fmt::Display for WadError {
 
 impl std::error::Error for WadError {}
 
+/// One 256-entry palette: 768 bytes of RGB triples.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Palette {
+    rgb: Vec<[u8; 3]>,
+}
+
+impl Palette {
+    /// Parses one palette from exactly 768 bytes.
+    pub fn from_bytes(data: &[u8]) -> Result<Palette, WadError> {
+        if data.len() < 768 {
+            return Err(WadError::UnexpectedEof {
+                offset: 0,
+                needed: 768,
+            });
+        }
+        if !data.len().is_multiple_of(768) {
+            return Err(WadError::TruncatedRecordData {
+                record_size: 768,
+                data_len: data.len(),
+            });
+        }
+        let mut rgb = Vec::with_capacity(256);
+        for triple in data[0..768].as_chunks::<3>().0 {
+            rgb.push(*triple);
+        }
+        Ok(Palette { rgb })
+    }
+
+    /// The RGB triple at this palette index.
+    pub fn rgb(&self, index: u8) -> (u8, u8, u8) {
+        let [r, g, b] = self.rgb[index as usize];
+        (r, g, b)
+    }
+
+    /// Number of entries; always 256.
+    pub fn len(&self) -> usize {
+        self.rgb.len()
+    }
+
+    /// The palette is always fully populated.
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+}
+
+/// A `PLAYPAL` lump: 14 palettes, one per light-level family.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaletteSet {
+    palettes: Vec<Palette>,
+}
+
+impl PaletteSet {
+    /// Parses a full `PLAYPAL` lump of 14 palettes.
+    pub fn from_playpal(data: &[u8]) -> Result<PaletteSet, WadError> {
+        if !data.len().is_multiple_of(768) {
+            return Err(WadError::TruncatedRecordData {
+                record_size: 768,
+                data_len: data.len(),
+            });
+        }
+        let palettes = data
+            .as_chunks::<768>()
+            .0
+            .iter()
+            .map(|chunk| Palette::from_bytes(chunk.as_slice()))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(PaletteSet { palettes })
+    }
+
+    /// The palette at this light-level family index.
+    pub fn palette(&self, index: usize) -> &Palette {
+        &self.palettes[index]
+    }
+
+    /// Number of palettes; 14 for a standard PLAYPAL.
+    pub fn len(&self) -> usize {
+        self.palettes.len()
+    }
+
+    /// A standard PLAYPAL is never empty.
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+}
+
+/// A `COLORMAP` lump: 34 light levels of 256-entry index mappings, level 0
+/// being full brightness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Colormap {
+    levels: Vec<[u8; 256]>,
+}
+
+impl Colormap {
+    /// Parses a full `COLORMAP` lump.
+    pub fn from_bytes(data: &[u8]) -> Result<Colormap, WadError> {
+        if !data.len().is_multiple_of(256) {
+            return Err(WadError::TruncatedRecordData {
+                record_size: 256,
+                data_len: data.len(),
+            });
+        }
+        let levels = data
+            .as_chunks::<256>()
+            .0
+            .iter()
+            .map(|level| {
+                let mut out = [0u8; 256];
+                out.copy_from_slice(level);
+                out
+            })
+            .collect();
+        Ok(Colormap { levels })
+    }
+
+    /// Number of light levels; 34 for a standard COLORMAP.
+    pub fn len(&self) -> usize {
+        self.levels.len()
+    }
+
+    /// A standard COLORMAP is never empty.
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    /// Maps a palette index through one light level.
+    pub fn lookup(&self, level: usize, index: u8) -> u8 {
+        self.levels[level][index as usize]
+    }
+}
+
 /// Bounds-checked little-endian reader over a byte slice.
 ///
 /// Every read validates the range first; a failed read returns an error and
