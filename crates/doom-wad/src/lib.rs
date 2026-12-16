@@ -7,7 +7,10 @@
 
 #![forbid(unsafe_code)]
 
+pub use patch::{Patch, PatchRun, parse_patch};
+
 pub mod map;
+pub mod patch;
 
 use std::fmt;
 
@@ -43,6 +46,14 @@ pub enum WadError {
         offset: usize,
         data_len: usize,
     },
+    /// A patch column's data offset points outside the patch.
+    PatchColumnOutOfRange {
+        column: usize,
+        offset: usize,
+        data_len: usize,
+    },
+    /// A patch has non-positive width or height.
+    InvalidPatchDimensions { width: i16, height: i16 },
 }
 
 impl fmt::Display for WadError {
@@ -91,6 +102,18 @@ impl fmt::Display for WadError {
                 "texture {index} definition offset {offset} lies outside the \
                  {data_len}-byte texture lump"
             ),
+            WadError::PatchColumnOutOfRange {
+                column,
+                offset,
+                data_len,
+            } => write!(
+                f,
+                "patch column {column} data offset {offset} lies outside the \
+                 {data_len}-byte patch"
+            ),
+            WadError::InvalidPatchDimensions { width, height } => {
+                write!(f, "patch dimensions {width}x{height} are not positive")
+            }
         }
     }
 }
