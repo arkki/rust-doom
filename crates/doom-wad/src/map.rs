@@ -147,3 +147,182 @@ fn texture_name(r: &mut LeReader<'_>) -> [u8; 8] {
     }
     name
 }
+
+/// One `VERTEXES` record: 4 bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapVertex {
+    /// X in 16.16 fixed world units.
+    pub x: i16,
+    /// Y in 16.16 fixed world units.
+    pub y: i16,
+}
+
+/// Parses a `VERTEXES` lump.
+pub fn parse_vertexes(data: &[u8]) -> Result<Vec<MapVertex>, WadError> {
+    const RECORD: usize = 4;
+    check_record_size(RECORD, data.len())?;
+    let (records, remainder) = data.as_chunks::<RECORD>();
+    debug_assert!(remainder.is_empty());
+    let mut out = Vec::with_capacity(records.len());
+    for record in records {
+        let mut r = LeReader::new(record);
+        out.push(MapVertex {
+            x: r.read_i16()?,
+            y: r.read_i16()?,
+        });
+    }
+    Ok(out)
+}
+
+/// One `SEGS` record: 12 bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapSeg {
+    /// First vertex index.
+    pub v1: u16,
+    /// Second vertex index.
+    pub v2: u16,
+    /// Seg angle in binary angle units (0x10000 = full turn).
+    pub angle: u16,
+    /// Linedef this seg lies on.
+    pub linedef: u16,
+    /// 0 = right side of the linedef, 1 = left side.
+    pub direction: u16,
+    /// Distance along the linedef of the seg start.
+    pub offset: u16,
+}
+
+/// Parses a `SEGS` lump.
+pub fn parse_segs(data: &[u8]) -> Result<Vec<MapSeg>, WadError> {
+    const RECORD: usize = 12;
+    check_record_size(RECORD, data.len())?;
+    let (records, remainder) = data.as_chunks::<RECORD>();
+    debug_assert!(remainder.is_empty());
+    let mut out = Vec::with_capacity(records.len());
+    for record in records {
+        let mut r = LeReader::new(record);
+        out.push(MapSeg {
+            v1: r.read_u16()?,
+            v2: r.read_u16()?,
+            angle: r.read_u16()?,
+            linedef: r.read_u16()?,
+            direction: r.read_u16()?,
+            offset: r.read_u16()?,
+        });
+    }
+    Ok(out)
+}
+
+/// One `SSECTORS` record: 4 bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapSubSector {
+    /// Number of segs in this subsector.
+    pub seg_count: u16,
+    /// Index of the first seg.
+    pub first_seg: u16,
+}
+
+/// Parses an `SSECTORS` lump.
+pub fn parse_ssectors(data: &[u8]) -> Result<Vec<MapSubSector>, WadError> {
+    const RECORD: usize = 4;
+    check_record_size(RECORD, data.len())?;
+    let (records, remainder) = data.as_chunks::<RECORD>();
+    debug_assert!(remainder.is_empty());
+    let mut out = Vec::with_capacity(records.len());
+    for record in records {
+        let mut r = LeReader::new(record);
+        out.push(MapSubSector {
+            seg_count: r.read_u16()?,
+            first_seg: r.read_u16()?,
+        });
+    }
+    Ok(out)
+}
+
+/// One `NODES` record: 28 bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapNode {
+    /// Partition line start X.
+    pub x: i16,
+    /// Partition line start Y.
+    pub y: i16,
+    /// Partition line direction X.
+    pub delta_x: i16,
+    /// Partition line direction Y.
+    pub delta_y: i16,
+    /// Bounding box `[top, bottom, left, right]` of the right subtree.
+    pub right_bbox: [i16; 4],
+    /// Bounding box `[top, bottom, left, right]` of the left subtree.
+    pub left_bbox: [i16; 4],
+    /// Right child: node index, or subsector index with the high bit set.
+    pub right_child: u16,
+    /// Left child: node index, or subsector index with the high bit set.
+    pub left_child: u16,
+}
+
+fn read_bbox(r: &mut LeReader<'_>) -> Result<[i16; 4], WadError> {
+    Ok([r.read_i16()?, r.read_i16()?, r.read_i16()?, r.read_i16()?])
+}
+
+/// Parses a `NODES` lump.
+pub fn parse_nodes(data: &[u8]) -> Result<Vec<MapNode>, WadError> {
+    const RECORD: usize = 28;
+    check_record_size(RECORD, data.len())?;
+    let (records, remainder) = data.as_chunks::<RECORD>();
+    debug_assert!(remainder.is_empty());
+    let mut out = Vec::with_capacity(records.len());
+    for record in records {
+        let mut r = LeReader::new(record);
+        out.push(MapNode {
+            x: r.read_i16()?,
+            y: r.read_i16()?,
+            delta_x: r.read_i16()?,
+            delta_y: r.read_i16()?,
+            right_bbox: read_bbox(&mut r)?,
+            left_bbox: read_bbox(&mut r)?,
+            right_child: r.read_u16()?,
+            left_child: r.read_u16()?,
+        });
+    }
+    Ok(out)
+}
+
+/// One `SECTORS` record: 26 bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapSector {
+    /// Floor height in 16.16 fixed world units.
+    pub floor_height: i16,
+    /// Ceiling height in 16.16 fixed world units.
+    pub ceiling_height: i16,
+    /// Floor flat name, eight null-padded bytes.
+    pub floor_flat: [u8; 8],
+    /// Ceiling flat name, eight null-padded bytes.
+    pub ceiling_flat: [u8; 8],
+    /// Light level (0 = brightest, 255 = darkest).
+    pub light_level: i16,
+    /// Sector special type.
+    pub special: u16,
+    /// Sector tag for linedef specials.
+    pub tag: u16,
+}
+
+/// Parses a `SECTORS` lump.
+pub fn parse_sectors(data: &[u8]) -> Result<Vec<MapSector>, WadError> {
+    const RECORD: usize = 26;
+    check_record_size(RECORD, data.len())?;
+    let (records, remainder) = data.as_chunks::<RECORD>();
+    debug_assert!(remainder.is_empty());
+    let mut out = Vec::with_capacity(records.len());
+    for record in records {
+        let mut r = LeReader::new(record);
+        out.push(MapSector {
+            floor_height: r.read_i16()?,
+            ceiling_height: r.read_i16()?,
+            floor_flat: texture_name(&mut r),
+            ceiling_flat: texture_name(&mut r),
+            light_level: r.read_i16()?,
+            special: r.read_u16()?,
+            tag: r.read_u16()?,
+        });
+    }
+    Ok(out)
+}
