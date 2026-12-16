@@ -16,6 +16,24 @@ target
 # rustc will dump stack traces when hitting an internal compiler error to PWD
 rustc-ice-*.txt
 
+# Credentials. Never commit the personal access token.
+github-pat.txt
+
+# id Software / publisher assets. The shareware WAD is used for development
+# and manual testing only and is never bundled or redistributed (ADR 0001,
+# decision 12).
+universal-doom/
+
+# Local Ghidra project state for the Chocolate DOOM binary analysis (ADR 0001
+# context). Binary project data stays out of the repository.
+ghidra_proj/
+
+# Vendored porting reference: Chocolate DOOM source fetched from
+# github.com/chocolate-doom/chocolate-doom. Read for porting only; its GPL-2.0
+# text is what the engine is licensed under, but the full upstream tree is not
+# kept in this repository.
+reference/
+
 # RustRover
 #  JetBrains specific template is maintained in a separate JetBrains.gitignore that can
 #  be found at https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore
