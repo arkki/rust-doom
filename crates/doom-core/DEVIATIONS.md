@@ -14,3 +14,4 @@ rejected in review (design doc §1 rule 8).
 | 6 | Door/Plat state writes | Thinker state is written back through the arena (structured) instead of mutating in place through pointers | Rust ownership; the tick contract (clone → think → write) is deterministic | None |
 | 7 | `doom-wad` lump names | Stored as raw `[u8; 8]` with case-insensitive lookup, not the original's `char[8]` toupper-compare | Same semantics, typed | None |
 | 8 | Timers | No wall-clock or timer code in the simulation; ticks advance only via `Game::tick` | ADR decision 2 (no clock in core) | None (the platform layer owns pacing) |
+| 9 | `flat_pixel_at` | Floor/ceiling flats are rendered per pixel via inverse projection instead of vanilla's visplane span system | Simpler deterministic formulation of the same geometry; visplane bookkeeping (spans, portals) not needed for the fixture scale | Vanilla's span-based flat rendering (identical texel output, different iteration order) |
