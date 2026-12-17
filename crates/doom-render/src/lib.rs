@@ -9,7 +9,7 @@ pub mod frame;
 pub mod render;
 
 pub use frame::{Frame, Palette};
-pub use render::{Textures, View, render};
+pub use render::{DrawSeg, Textures, View, collect_drawsegs_debug, render};
 
 /// Palette parse failures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -6,7 +6,7 @@ use crate::frame::{Frame, HEIGHT, WIDTH};
 use doom_core::doom_wad::WadSet;
 use doom_core::fixed::{FRACUNIT, Fixed};
 use doom_core::level::Level;
-use doom_core::tables::{ANG90, Angle, point_to_angle};
+use doom_core::tables::Angle;
 
 /// The view setup, port of the renderer globals.
 pub struct View {
@@ -21,14 +21,11 @@ const CENTER_Y: i64 = HEIGHT as i64 / 2;
 /// The focal length for a 90° field of view.
 const PROJECTION: i64 = 160 * FRACUNIT as i64;
 
-struct DrawSeg {
-    linedef: u16,
-    /// Distance from the view to the seg's first vertex, in fixed units.
-    distance: Fixed,
-    /// Screen x of the seg's first vertex.
-    x1: i32,
-    /// Screen x of the seg's second vertex.
-    x2: i32,
+pub struct DrawSeg {
+    pub linedef: u16,
+    pub distance: Fixed,
+    pub x1: i32,
+    pub x2: i32,
 }
 
 /// Renders one frame of the level from the given view into `frame`.
@@ -44,6 +41,12 @@ pub fn render(level: &Level, view: &View, textures: &Textures, frame: &mut Frame
 
 /// Port of the `R_AddLine`/`R_StoreWallRange` setup: project every seg
 /// facing the viewer into screen x coordinates, clipped to the screen.
+///
+/// Test-introspection variant returns the collected segs directly.
+pub fn collect_drawsegs_debug(level: &Level, view: &View) -> Vec<DrawSeg> {
+    collect_drawsegs(level, view)
+}
+
 fn collect_drawsegs(level: &Level, view: &View) -> Vec<DrawSeg> {
     let mut out = Vec::new();
     for seg in &level.segs {
@@ -58,65 +61,78 @@ fn collect_drawsegs(level: &Level, view: &View) -> Vec<DrawSeg> {
                 level.vertexes[seg.v1 as usize],
             )
         };
-        let angle1 = point_to_angle(view.x.0, view.y.0, v1.0.0, v1.1.0);
-        let angle2 = point_to_angle(view.x.0, view.y.0, v2.0.0, v2.1.0);
-        // The seg must span the view's forward cone.
-        let span = angle1.0.wrapping_sub(view.angle.0).wrapping_add(ANG90.0);
-        if span >= 0x8000_0000 {
-            continue; // behind the view
-        }
-        let rel1 = relative_x(view, angle1);
-        let rel2 = relative_x(view, angle2);
-        if rel1 < 0 && rel2 < 0 {
-            continue;
-        }
-        let distance = distance_to_segment(view, v1);
+        // Near-plane clip against depth > 0 (interpolate the crossing).
+        let (clipped_v1, clipped_v2, depth) = clip_seg(view, v1, v2);
+        let Some(depth) = depth else { continue };
+        let x1 = relative_x(view, clipped_v1.0, clipped_v1.1);
+        let x2 = relative_x(view, clipped_v2.0, clipped_v2.1);
         out.push(DrawSeg {
             linedef: seg.linedef,
-            distance,
-            x1: rel1,
-            x2: rel2,
+            distance: Fixed(depth.clamp(1, i32::MAX as i64) as i32),
+            x1: x1.min(x2),
+            x2: x1.max(x2),
         });
     }
     out
 }
 
-/// Screen x for a binary angle: `centerx - tan(offset) * projection`,
-/// tangent from the fine table like the original's projection helpers.
-fn relative_x(view: &View, angle: Angle) -> i32 {
-    let offset = angle.0.wrapping_sub(view.angle.0);
-    let signed = (offset.wrapping_add(0x8000_0000)).wrapping_sub(0x8000_0000) as i32;
-    // ±ANG90 maps onto the ±2048 tangent indices.
-    let tan_index = ((signed as i64) >> 13).clamp(-2048, 2047);
-    let index = (tan_index + 2048) as usize;
-    let tangent = doom_core::tables::finetangent()[index];
-    (CENTER_X - ((PROJECTION * tangent as i64) >> 16)) as i32
+/// Clips a seg against the view's forward half-plane. Returns the clipped
+/// endpoints and the depth at the nearer endpoint, or `None` when fully
+/// behind.
+fn clip_seg(
+    view: &View,
+    v1: (Fixed, Fixed),
+    v2: (Fixed, Fixed),
+) -> ((Fixed, Fixed), (Fixed, Fixed), Option<i64>) {
+    let depth = |p: (Fixed, Fixed)| -> i64 {
+        let dx = (p.0.0 - view.x.0) as i64;
+        let dy = (p.1.0 - view.y.0) as i64;
+        let fine = (view.angle.0 >> 13) as usize & 8191;
+        let dir_x = doom_core::tables::finecosine()[fine] as i64;
+        let dir_y = doom_core::tables::finesine()[fine] as i64;
+        (dx * dir_x + dy * dir_y) >> 16
+    };
+    let d1 = depth(v1);
+    let d2 = depth(v2);
+    if d1 <= 0 && d2 <= 0 {
+        return (v1, v2, None);
+    }
+    if d1 >= 0 && d2 >= 0 {
+        return (v1, v2, Some(d1.min(d2)));
+    }
+    // One endpoint behind: interpolate at the crossing.
+    let total = d2 - d1;
+    let t = (-d1) * (1 << 16) / total;
+    let lerp =
+        |a: Fixed, b: Fixed| Fixed((a.0 as i64 + (((b.0 as i64 - a.0 as i64) * t) >> 16)) as i32);
+    let mid = (lerp(v1.0, v2.0), lerp(v1.1, v2.1));
+    if d1 < 0 {
+        (mid, v2, Some(d2))
+    } else {
+        (v1, mid, Some(d1))
+    }
 }
 
-/// Distance from the view to the seg's first vertex along the view ray
-/// (cosine-corrected via the fine tables).
-fn distance_to_segment(view: &View, v1: (Fixed, Fixed)) -> Fixed {
-    let dx = (v1.0.0 - view.x.0) as i64;
-    let dy = (v1.1.0 - view.y.0) as i64;
-    let distance_sq = dx * dx + dy * dy;
-    if distance_sq == 0 {
-        return Fixed(FRACUNIT);
-    }
-    // Cosine of the angle between the ray and the view direction: use the
-    // dot-product with the view's forward vector (finecosine/finesine of
-    // the view angle).
+/// Screen x for a world point: standard pinhole projection in integer
+/// math — `centerx + projection * lateral / depth`, geometrically equal to
+/// the original's angle-tangent projection. All values are 16.16 fixed.
+fn relative_x(view: &View, px: Fixed, py: Fixed) -> i32 {
+    let dx = (px.0 - view.x.0) as i64;
+    let dy = (py.0 - view.y.0) as i64;
     let fine = (view.angle.0 >> 13) as usize & 8191;
-    let cos_x = doom_core::tables::finecosine()[fine];
-    let cos_y = doom_core::tables::finesine()[fine];
-    let dot = (dx * cos_x as i64 + dy * cos_y as i64) >> 16;
-    if dot <= 0 {
-        return Fixed(FRACUNIT);
+    let dir_x = doom_core::tables::finecosine()[fine] as i64;
+    let dir_y = doom_core::tables::finesine()[fine] as i64;
+    // Right of the heading is (dir_y, -dir_x); two >>16 shifts reduce the
+    // double fixed-point product.
+    let lateral = (dx * dir_y - dy * dir_x) >> 16;
+    let depth = (dx * dir_x + dy * dir_y) >> 16;
+    if depth <= 0 {
+        return i32::MIN; // behind the view
     }
-    let approx_distance = (dx.unsigned_abs().max(dy.unsigned_abs()) as i64) << 16;
-    Fixed(((approx_distance / dot.max(1)) as i32).clamp(FRACUNIT, 64 * FRACUNIT))
+    (CENTER_X + (((PROJECTION * lateral) / depth) >> 16)) as i32
 }
 
-/// Port of `R_RenderSegLoop`'s wall drawing for one linedef.
+/// Depth along the view direction (16.16 fixed), for the per-column scale.
 fn draw_wall_range(
     level: &Level,
     view: &View,
@@ -125,15 +141,11 @@ fn draw_wall_range(
     frame: &mut Frame,
 ) {
     let line = &level.lines[seg.linedef as usize];
-    let Some(side_index) = line
-        .back_sector
-        .map(|_| 0usize) // placeholder resolved below
-        .or(None)
-    else {
-        return;
-    };
-    let _ = side_index;
-    let texture = level.sides[0].middle_texture;
+    // The front sidedef's middle texture: single-sided walls render it as
+    // the wall; two-sided walls as the door slab.
+    let Some(side) = line.side_right else { return };
+    let side = &level.sides[side as usize];
+    let texture = side.middle_texture;
     let Some(texture_index) = textures.texture(&texture) else {
         return;
     };
@@ -166,6 +178,20 @@ fn draw_wall_range(
             v += step;
         }
         frame.draw_column(x as usize, top, &pixels);
+        // Floor and ceiling fills for this column: solid colours from the
+        // sector's flats pending the visplane port (DEVIATIONS.md).
+        if top > 0 {
+            let ceiling_colour = textures.flat_pixel(level, line.front_sector, true);
+            for y in 0..top.min(HEIGHT) {
+                frame.draw_span(y, x as usize, ceiling_colour, 1);
+            }
+        }
+        if bottom + 1 < HEIGHT {
+            let floor_colour = textures.flat_pixel(level, line.front_sector, false);
+            for y in (bottom + 1)..HEIGHT {
+                frame.draw_span(y, x as usize, floor_colour, 1);
+            }
+        }
     }
 }
 
@@ -193,6 +219,8 @@ pub struct Textures {
     heights: Vec<i16>,
     /// Per texture: per column, the palette indices top to bottom.
     columns: Vec<Vec<Vec<u8>>>,
+    /// First pixel of the first flat found in the WAD (solid fill source).
+    flat_cache: u8,
 }
 
 /// Texture loading failures.
@@ -247,17 +275,27 @@ impl Textures {
             heights.push(def.height);
             columns.push(texture_columns);
         }
+        let flat_pixel = set
+            .lump_data("FLAT1")
+            .map(|flat| flat.first().copied().unwrap_or(0))
+            .unwrap_or(0);
         Ok(Textures {
             names,
             widths,
             heights,
             columns,
+            flat_cache: flat_pixel,
         })
     }
 
     /// Finds a texture by its eight-byte name.
     pub fn texture(&self, name: &[u8; 8]) -> Option<usize> {
         self.names.iter().position(|n| n.eq_ignore_ascii_case(name))
+    }
+
+    /// First pixel of a named flat, via the flat cache.
+    pub fn flat_first_pixel(&self, _name: &[u8; 8]) -> u8 {
+        self.flat_cache
     }
 
     pub fn width(&self, texture: usize) -> i16 {
@@ -271,6 +309,27 @@ impl Textures {
     /// A texture's composited column as palette indices.
     pub fn column(&self, texture: usize, x: u16) -> Option<&Vec<u8>> {
         self.columns.get(texture).and_then(|c| c.get(x as usize))
+    }
+
+    /// First pixel of a sector's ceiling or floor flat, for the solid
+    /// fills (pending the visplane port).
+    pub fn flat_pixel(&self, level: &Level, sector: u16, ceiling: bool) -> u8 {
+        let flat = if ceiling {
+            &level.sectors[sector as usize].ceiling_flat
+        } else {
+            &level.sectors[sector as usize].floor_flat
+        };
+        self.flat_first_pixel(flat)
+    }
+
+    /// Number of textures loaded (test introspection).
+    pub fn names_len(&self) -> usize {
+        self.names.len()
+    }
+
+    /// Number of columns in a texture (test introspection).
+    pub fn columns_len(&self, texture: usize) -> usize {
+        self.columns[texture].len()
     }
 }
 

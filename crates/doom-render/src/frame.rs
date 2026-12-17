@@ -106,4 +106,9 @@ impl Frame {
         }
         out
     }
+
+    /// The raw indexed bytes (the golden frame format).
+    pub fn bytes(&self) -> &[u8] {
+        &self.pixels
+    }
 }

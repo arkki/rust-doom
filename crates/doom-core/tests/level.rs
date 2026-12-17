@@ -82,6 +82,8 @@ fn point_on_line_side_matches_the_original() {
         tag: 0,
         front_sector: 0,
         back_sector: None,
+        side_right: None,
+        side_left: None,
         v1_pos: (Fixed(100 * FRACUNIT), Fixed(0)),
     };
     // Vanilla: x <= v1.x -> dy > 0 -> 1 (west of a north-pointing line is

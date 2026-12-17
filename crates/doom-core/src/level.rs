@@ -84,6 +84,9 @@ pub struct Line {
     pub tag: u16,
     pub front_sector: u16,
     pub back_sector: Option<u16>,
+    /// Sidedef indices (`sidenum`), for texture lookup.
+    pub side_right: Option<u16>,
+    pub side_left: Option<u16>,
     /// Position of vertex `v1` (the line's origin for side tests).
     pub v1_pos: (Fixed, Fixed),
 }
@@ -461,6 +464,8 @@ pub fn build_level(set: &WadSet, map: &str) -> Result<Level, LevelError> {
                 .map(|s| sides[s as usize].sector)
                 .unwrap_or(0),
             back_sector: line.side_left.map(|s| sides[s as usize].sector),
+            side_right: line.side_right,
+            side_left: line.side_left,
             v1_pos,
         });
     }

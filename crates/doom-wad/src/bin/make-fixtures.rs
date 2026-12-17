@@ -367,11 +367,33 @@ fn resources() -> Vec<(&'static str, Vec<u8>)> {
     texture1.extend_from_slice(&0u16.to_le_bytes()); // stepdir
     texture1.extend_from_slice(&0u16.to_le_bytes()); // colormap
     let flat1 = (0..4096u32).map(|i| (i / 64) as u8).collect();
+    // PATCH1: a 64x128 patch with a simple column pattern, referenced by
+    // PNAMES[0] and composited into STARTAN.
+    let mut patch1 = Vec::new();
+    patch1.extend_from_slice(&64i16.to_le_bytes());
+    patch1.extend_from_slice(&128i16.to_le_bytes());
+    patch1.extend_from_slice(&0i16.to_le_bytes());
+    patch1.extend_from_slice(&0i16.to_le_bytes());
+    let table_end = 8 + 64 * 4;
+    for column in 0..64i32 {
+        patch1.extend_from_slice(&(table_end + column * 131).to_le_bytes());
+    }
+    for column in 0..64i32 {
+        // One full run: topdelta 0, length 128, then terminator.
+        patch1.push(0u8);
+        patch1.push(128u8);
+        let base = (column * 4) as u8;
+        for row in 0..128u8 {
+            patch1.push(base.wrapping_add(row / 2));
+        }
+        patch1.push(0xFF);
+    }
     vec![
         ("PLAYPAL", playpal),
         ("COLORMAP", colormap),
         ("PNAMES", pnames),
         ("TEXTURE1", texture1),
+        ("PATCH1", patch1),
         ("F_START", Vec::new()),
         ("FLAT1", flat1),
         ("F_END", Vec::new()),
