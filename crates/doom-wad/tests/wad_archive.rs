@@ -28,8 +28,9 @@ fn parses_header_and_directory_of_a_valid_iwad() {
     let bytes = two_lump_wad();
     let wad = WadArchive::from_bytes(&bytes).expect("valid IWAD parses");
     assert_eq!(wad.lumps().len(), 2);
-    assert_eq!(wad.lumps()[0].name(), "MAP01");
-    assert_eq!(wad.lumps()[1].name(), "THINGS");
+    assert_eq!(wad.lumps()[0].name(), b"MAP01\0\0\0");
+    assert_eq!(wad.lumps()[0].name_str(), "MAP01");
+    assert_eq!(wad.lumps()[1].name_str(), "THINGS");
     assert_eq!(wad.lumps()[1].size(), 4);
 }
 
@@ -58,7 +59,47 @@ fn trims_null_padding_from_lump_names() {
         }],
     );
     let wad = WadArchive::from_bytes(&bytes).expect("parses");
-    assert_eq!(wad.lumps()[0].name(), "E1M1");
+    assert_eq!(wad.lumps()[0].name(), b"E1M1\0\0\0\0");
+}
+
+#[test]
+fn stores_raw_eight_byte_names_without_validation() {
+    // Real PWADs use arbitrary bytes in lump names; the reader must not
+    // reject them. The stored name is raw bytes, and display is lossy.
+    let mut bytes = two_lump_wad();
+    // Directory entry 0's name field: patch to include a non-UTF8 byte.
+    let tableofs = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    bytes[tableofs + 8] = 0xFF; // first name byte -> non-UTF8
+    let wad = WadArchive::from_bytes(&bytes).expect("arbitrary name bytes parse");
+    assert_eq!(wad.lumps()[0].name()[0], 0xFF);
+}
+
+#[test]
+fn lookup_is_case_insensitive_like_the_original() {
+    // Vanilla W_CheckNumForName compares names uppercased. A WAD whose
+    // directory stores "map01" must resolve a lookup for "MAP01".
+    let mut bytes = two_lump_wad();
+    let tableofs = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    bytes[tableofs + 8] = b'm'; // "MAP01" -> "mAP01"
+    bytes[tableofs + 9] = b'a';
+    let wad = WadArchive::from_bytes(&bytes).expect("parses");
+    assert!(wad.lump_data("MAP01").is_ok(), "case-insensitive lookup");
+    assert!(wad.lump_data("map01").is_ok());
+}
+
+#[test]
+fn lookup_is_case_insensitive_like_the_original_named_variants() {
+    // Same rule for a lowercase-only name written by hand.
+    let bytes = support::build_wad(
+        "PWAD",
+        &[support::TestLump {
+            name: "x",
+            data: vec![1],
+        }],
+    );
+    let wad = WadArchive::from_bytes(&bytes).expect("parses");
+    assert!(wad.lump_data("X").is_ok());
+    assert!(wad.lump_data("x").is_ok());
 }
 
 #[test]

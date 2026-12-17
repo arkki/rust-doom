@@ -346,17 +346,39 @@ impl<'a> LeReader<'a> {
 }
 
 /// One entry of a WAD lump directory.
+///
+/// Names are stored as raw eight bytes, exactly as in the file: real WADs
+/// use arbitrary bytes, so no validation or UTF-8 conversion happens here
+/// (decision recorded in the design doc M2 level-build item). Display is
+/// lossy; comparison is case-insensitive like the original
+/// `W_CheckNumForName`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LumpInfo {
-    name: String,
+    name: [u8; 8],
     offset: u32,
     size: u32,
 }
 
 impl LumpInfo {
-    /// Lump name with null padding removed, ASCII uppercase as stored.
-    pub fn name(&self) -> &str {
+    /// Raw eight-byte name as stored.
+    pub fn name(&self) -> &[u8; 8] {
         &self.name
+    }
+
+    /// The name as printable text, lossy for non-UTF8 bytes.
+    pub fn name_str(&self) -> String {
+        let end = self
+            .name
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(self.name.len());
+        String::from_utf8_lossy(&self.name[..end]).into_owned()
+    }
+
+    /// Case-insensitive match against a wanted name, uppercasing both
+    /// sides like the original engine.
+    pub fn name_eq(&self, wanted: &[u8; 8]) -> bool {
+        self.name.eq_ignore_ascii_case(wanted)
     }
 
     /// Byte offset of the lump payload within its WAD file.
@@ -368,6 +390,16 @@ impl LumpInfo {
     pub fn size(&self) -> u32 {
         self.size
     }
+}
+
+/// Converts a text name to the eight-byte stored form: uppercased and
+/// truncated or null-padded, like the original engine's lump names.
+pub fn lump_name(name: &str) -> [u8; 8] {
+    let mut stored = [0u8; 8];
+    for (slot, byte) in stored.iter_mut().zip(name.bytes().take(8)) {
+        *slot = byte.to_ascii_uppercase();
+    }
+    stored
 }
 
 /// A parsed WAD file: header, lump directory and payload bytes.
@@ -414,13 +446,9 @@ impl WadArchive {
         for _ in 0..numlumps {
             let offset = r.read_u32()?;
             let size = r.read_u32()?;
-            let raw_name = r.take(8)?;
-            let end = raw_name
-                .iter()
-                .position(|&b| b == 0)
-                .unwrap_or(raw_name.len());
+            let name = r.take(8)?;
             lumps.push(LumpInfo {
-                name: String::from_utf8_lossy(&raw_name[..end]).into_owned(),
+                name: name.try_into().expect("8 bytes taken"),
                 offset,
                 size,
             });
@@ -437,12 +465,14 @@ impl WadArchive {
         &self.lumps
     }
 
-    /// Returns the payload bytes of the lump with this exact name, or an
-    /// error naming the lump. Lumps whose stored range falls outside the
+    /// Returns the payload bytes of the lump with this name, or an error
+    /// naming the lump. Lookup is case-insensitive, like the original
+    /// `W_CheckNumForName`. Lumps whose stored range falls outside the
     /// file are rejected at access time, not at load time, matching the
     /// lenient behaviour of the original loader.
     pub fn lump_data(&self, name: &str) -> Result<&[u8], WadError> {
-        let Some(info) = self.lumps.iter().find(|l| l.name == name) else {
+        let wanted = lump_name(name);
+        let Some(info) = self.lumps.iter().find(|l| l.name_eq(&wanted)) else {
             return Err(WadError::LumpNotFound {
                 name: name.to_string(),
             });

@@ -13,26 +13,28 @@ fn round_trips_lumps_through_the_reader() {
         .finish();
     let wad = WadArchive::from_bytes(&bytes).expect("written WAD parses");
     assert_eq!(wad.lumps().len(), 3);
-    assert_eq!(wad.lumps()[0].name(), "MAP01");
+    assert_eq!(wad.lumps()[0].name(), b"MAP01\0\0\0");
     assert_eq!(wad.lump_data("THINGS"), Ok(&[1u8, 2, 3][..]));
     assert_eq!(wad.lump_data("SECTORS"), Ok(&[9u8; 26][..]));
     assert_eq!(wad.lumps()[0].offset() as usize, 12); // data starts after header
 }
 
 #[test]
-fn truncates_names_longer_than_eight_bytes() {
+fn stores_raw_names_and_truncates_long_ones() {
     let bytes = WadWriter::pwad()
         .add_lump("VERYLONGLUMPNAME", &[7])
         .finish();
     let wad = WadArchive::from_bytes(&bytes).expect("parses");
-    assert_eq!(wad.lumps()[0].name(), "VERYLONG");
+    assert_eq!(wad.lumps()[0].name(), b"VERYLONG");
+    assert_eq!(wad.lumps()[0].name_str(), "VERYLONG");
 }
 
 #[test]
 fn pads_short_names_with_nulls() {
     let bytes = WadWriter::pwad().add_lump("X", &[]).finish();
     let wad = WadArchive::from_bytes(&bytes).expect("parses");
-    assert_eq!(wad.lumps()[0].name(), "X");
+    assert_eq!(wad.lumps()[0].name(), b"X\0\0\0\0\0\0\0");
+    assert_eq!(wad.lumps()[0].name_str(), "X");
 }
 
 #[test]

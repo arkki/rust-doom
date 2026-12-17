@@ -79,14 +79,10 @@ fn zero_size_lump_is_an_empty_slice() {
 }
 
 #[test]
-fn lookup_is_case_sensitive_as_stored() {
+fn lookup_is_case_insensitive() {
     let bytes = sample_wad();
     let wad = WadArchive::from_bytes(&bytes).expect("parses");
-    // WAD lump names are stored uppercase; "map01" is not "MAP01".
-    assert_eq!(
-        wad.lump_data("map01"),
-        Err(WadError::LumpNotFound {
-            name: "map01".to_string()
-        })
-    );
+    // Vanilla W_CheckNumForName uppercases both sides: "map01" resolves
+    // to the stored "MAP01".
+    assert!(wad.lump_data("map01").is_ok());
 }
