@@ -818,3 +818,12 @@ New, raised by this plan:
   (`crates/doom-render/tests/golden/one-room.frame`, PPM dump via
   `cargo run -p doom-render --example ppm`). **The golden frame and the
   fixture textures await human visual review.**
+- 2026-12-17 — renderer iteration: wall projection switched from the
+  tangent-table attempt to pinhole math in i64 (`lateral/depth`, equal to
+  the original's angle projection); two `>> 16` vs `>> 32` unit errors and
+  a full-height two-sided slab were caught by inspecting the ASCII render
+  of the golden frame; near-plane seg clipping added; the fixture gained a
+  real PATCH1 texture (the generator's column-stride bug caught by the
+  parse). The committed golden frame now shows the textured wall band
+  with black gaps where unported features (visplanes, sprites) belong.
+  **Visual review of `golden-frame.png` is the current manual gate.**
