@@ -642,7 +642,7 @@ impl Game {
             if !self.thinkers.slot_is_live(slot) {
                 continue;
             }
-            let handle: Handle<Thinker> =
+            let _handle: Handle<Thinker> =
                 Handle::from_parts(slot as u32, self.thinkers.slot_generation(slot));
             match self.thinkers.slot_value(slot).cloned() {
                 Some(Thinker::Door(door)) => match self.think_door(&door) {
@@ -1363,7 +1363,7 @@ impl Game {
     ///
     /// Mobjs are stored per arena slot (tag + generation + payload), so a
     /// restore rebuilds the arena exactly — free slots, generations and
-    /// the ascending free order included.
+    /// the ascending free order included. Thinkers and players follow.
     pub fn save_dynamic(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&MAGIC);
         out.push(VERSION);
@@ -1398,6 +1398,69 @@ impl Game {
                 write_opt_handle(out, mobj.bnext);
                 write_opt_handle(out, mobj.bprev);
             }
+        }
+        // Thinkers.
+        out.extend_from_slice(&(self.thinkers.slots_len() as u32).to_le_bytes());
+        for slot in 0..self.thinkers.slots_len() {
+            match self.thinkers.slot_value(slot) {
+                Some(Thinker::Door(door)) => {
+                    out.push(1);
+                    out.extend_from_slice(&self.thinkers.slot_generation(slot).to_le_bytes());
+                    out.extend_from_slice(&door.sector.to_le_bytes());
+                    out.push(match door.kind {
+                        DoorKind::Normal => 0,
+                        DoorKind::Open => 1,
+                    });
+                    out.extend_from_slice(&door.direction.to_le_bytes());
+                    out.extend_from_slice(&door.speed.0.to_le_bytes());
+                    out.extend_from_slice(&door.top_wait.to_le_bytes());
+                    out.extend_from_slice(&door.top_countdown.to_le_bytes());
+                    out.extend_from_slice(&door.top_height.0.to_le_bytes());
+                }
+                Some(Thinker::Plat(plat)) => {
+                    out.push(2);
+                    out.extend_from_slice(&self.thinkers.slot_generation(slot).to_le_bytes());
+                    out.extend_from_slice(&plat.sector.to_le_bytes());
+                    out.extend_from_slice(&plat.speed.0.to_le_bytes());
+                    out.extend_from_slice(&plat.low.0.to_le_bytes());
+                    out.extend_from_slice(&plat.high.0.to_le_bytes());
+                    out.extend_from_slice(&plat.wait.to_le_bytes());
+                    out.extend_from_slice(&plat.count.to_le_bytes());
+                    out.push(match plat.status {
+                        PlatStatus::Up => 0,
+                        PlatStatus::Down => 1,
+                        PlatStatus::Waiting => 2,
+                        PlatStatus::InStasis => 3,
+                    });
+                    out.push(u8::from(plat.crush));
+                }
+                Some(Thinker::Mobj(_)) => {
+                    // Mobj thinkers are rebuilt from the mobj arena.
+                    out.push(3);
+                    out.extend_from_slice(&self.thinkers.slot_generation(slot).to_le_bytes());
+                    // The mobj slot index follows (next 4 bytes).
+                    if let Some(Thinker::Mobj(mo)) = self.thinkers.slot_value(slot) {
+                        out.extend_from_slice(&mo.index().to_le_bytes());
+                    }
+                }
+                None => out.push(0),
+            }
+        }
+        // Players.
+        out.push(self.players.len() as u8);
+        for player in &self.players {
+            out.extend_from_slice(&player.mo.index().to_le_bytes());
+            out.extend_from_slice(&player.mo.generation().to_le_bytes());
+            out.extend_from_slice(&player.cmd.forward_move.to_le_bytes());
+            out.extend_from_slice(&player.cmd.side_move.to_le_bytes());
+            out.extend_from_slice(&player.cmd.angle_turn.to_le_bytes());
+            out.extend_from_slice(&player.cmd.chat_char.to_le_bytes());
+            out.push(player.cmd.buttons);
+            out.push(u8::from(player.usedown));
+            out.push(u8::from(player.attackdown));
+            out.extend_from_slice(&player.health.to_le_bytes());
+            out.extend_from_slice(&player.view_z.0.to_le_bytes());
+            out.extend_from_slice(&player.bob.0.to_le_bytes());
         }
     }
 
@@ -1484,6 +1547,123 @@ impl Game {
                     ..base
                 }),
             );
+        }
+        // Thinkers.
+        let thinker_slots = u32::from_le_bytes(data[pos..pos + 4].try_into().expect("4")) as usize;
+        pos += 4;
+        self.thinkers = Arena::new();
+        self.sector_specialdata = vec![None; self.level.sectors.len()];
+        for slot in 0..thinker_slots {
+            if pos + 5 > data.len() {
+                return Err(SaveError::Truncated);
+            }
+            let tag = data[pos];
+            let generation =
+                u32::from_le_bytes(data[pos + 1..pos + 5].try_into().expect("4 bytes"));
+            pos += 5;
+            let read_u32 = |p: usize| u32::from_le_bytes(data[p..p + 4].try_into().expect("4"));
+            let read_i32 = |p: usize| i32::from_le_bytes(data[p..p + 4].try_into().expect("4"));
+            match tag {
+                0 => self.thinkers.restore_slot(slot, generation, None),
+                1 => {
+                    if pos + 23 > data.len() {
+                        return Err(SaveError::Truncated);
+                    }
+                    let door = DoorThinker {
+                        sector: u16::from_le_bytes([data[pos], data[pos + 1]]),
+                        kind: match data[pos + 2] {
+                            0 => DoorKind::Normal,
+                            _ => DoorKind::Open,
+                        },
+                        direction: read_i32(pos + 3),
+                        speed: Fixed(read_i32(pos + 7)),
+                        top_wait: read_u32(pos + 11),
+                        top_countdown: read_u32(pos + 15),
+                        top_height: Fixed(read_i32(pos + 19)),
+                    };
+                    pos += 23;
+                    self.thinkers
+                        .restore_slot(slot, generation, Some(Thinker::Door(door.clone())));
+                    self.sector_specialdata[door.sector as usize] =
+                        Some(Handle::from_parts(slot as u32, generation));
+                }
+                2 => {
+                    if pos + 24 > data.len() {
+                        return Err(SaveError::Truncated);
+                    }
+                    let plat = PlatThinker {
+                        sector: u16::from_le_bytes([data[pos], data[pos + 1]]),
+                        speed: Fixed(read_i32(pos + 2)),
+                        low: Fixed(read_i32(pos + 6)),
+                        high: Fixed(read_i32(pos + 10)),
+                        wait: read_u32(pos + 14),
+                        count: read_u32(pos + 18),
+                        status: match data[pos + 22] {
+                            0 => PlatStatus::Up,
+                            1 => PlatStatus::Down,
+                            2 => PlatStatus::Waiting,
+                            _ => PlatStatus::InStasis,
+                        },
+                        crush: data[pos + 23] != 0,
+                    };
+                    pos += 24;
+                    self.thinkers
+                        .restore_slot(slot, generation, Some(Thinker::Plat(plat.clone())));
+                    self.sector_specialdata[plat.sector as usize] =
+                        Some(Handle::from_parts(slot as u32, generation));
+                }
+                3 => {
+                    if pos + 4 > data.len() {
+                        return Err(SaveError::Truncated);
+                    }
+                    let mo_index = read_u32(pos) as usize;
+                    pos += 4;
+                    if mo_index >= self.mobjs.slots_len() {
+                        return Err(SaveError::Corrupt);
+                    }
+                    let mo =
+                        Handle::from_parts(mo_index as u32, self.mobjs.slot_generation(mo_index));
+                    self.thinkers
+                        .restore_slot(slot, generation, Some(Thinker::Mobj(mo)));
+                }
+                _ => return Err(SaveError::Corrupt),
+            }
+        }
+        // Players.
+        if pos + 1 > data.len() {
+            return Err(SaveError::Truncated);
+        }
+        let player_count = data[pos] as usize;
+        pos += 1;
+        self.players.clear();
+        for _ in 0..player_count {
+            if pos + 28 > data.len() {
+                return Err(SaveError::Truncated);
+            }
+            let player_read_u32 =
+                |p: usize| u32::from_le_bytes(data[p..p + 4].try_into().expect("4"));
+            let player_read_i32 =
+                |p: usize| i32::from_le_bytes(data[p..p + 4].try_into().expect("4"));
+            let mo_index = player_read_u32(pos);
+            let mo_gen = player_read_u32(pos + 4);
+            let player = Player {
+                mo: Handle::from_parts(mo_index, mo_gen),
+                cmd: TickCommand {
+                    forward_move: data[pos + 8] as i8,
+                    side_move: data[pos + 9] as i8,
+                    angle_turn: i16::from_le_bytes([data[pos + 10], data[pos + 11]]),
+                    chat_char: data[pos + 12],
+                    buttons: data[pos + 13],
+                },
+                usedown: data[pos + 14] != 0,
+                attackdown: data[pos + 15] != 0,
+                health: player_read_i32(pos + 16),
+                view_z: Fixed(player_read_i32(pos + 20)),
+                bob: Fixed(player_read_i32(pos + 24)),
+                view_height: VIEW_HEIGHT,
+            };
+            pos += 28;
+            self.players.push(player);
         }
         // Rebuild the list heads from the restored links: a head is a mobj
         // whose previous link is None. Deterministic, no extra format data.

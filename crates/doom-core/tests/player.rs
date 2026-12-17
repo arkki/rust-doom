@@ -11,7 +11,7 @@ use doom_core::fixed::{FRACUNIT, Fixed};
 use doom_core::game::Game;
 use doom_core::input::TickCommand;
 use doom_core::mobj::{MFlags, MobjSpawn};
-use doom_core::tables::{ANG90, Angle};
+use doom_core::tables::Angle;
 use doom_wad::{WadArchive, WadSet};
 
 fn one_room() -> WadSet {
@@ -53,10 +53,7 @@ fn angle_turn_rotates_the_player() {
     let player = game.player_mobj().expect("player start");
     game.tick(&[cmd(0, 0, 320, false)]);
     // angle += 320 << 16 (wrapping Angle arithmetic).
-    assert_eq!(
-        game.mobj(player).unwrap().angle,
-        Angle((320u32 << 16) & 0xFFFF_FFFF)
-    );
+    assert_eq!(game.mobj(player).unwrap().angle, Angle(320u32 << 16));
 }
 
 #[test]
@@ -78,7 +75,7 @@ fn walking_into_a_wall_stops_at_the_radius() {
 #[test]
 fn use_button_is_edge_triggered() {
     let set = one_room();
-    let mut game = Game::load_level(&set, "MAP01").unwrap();
+    let game = Game::load_level(&set, "MAP01").unwrap();
     let player = game.player_mobj().expect("player start");
     // Hold use for three ticks facing the partition line (no special on
     // it, so the only observable is that held use fires once): drive it
@@ -89,7 +86,7 @@ fn use_button_is_edge_triggered() {
     let iwad = WadArchive::from_bytes(&bytes).unwrap();
     let set = WadSet::from_archives(vec![iwad]).unwrap();
     let mut game = Game::load_level(&set, "MAP01").unwrap();
-    let player = game.player_mobj().expect("player start");
+    let _player = game.player_mobj().expect("player start");
     // The map player start faces the door trigger line.
     game.tick(&[cmd(0, 0, 0, true)]);
     game.tick(&[cmd(0, 0, 0, true)]);
@@ -149,7 +146,7 @@ fn momentum_friction_stops_the_player() {
 fn player_view_sits_at_viewheight() {
     let set = one_room();
     let mut game = Game::load_level(&set, "MAP01").unwrap();
-    let player = game.player_mobj().unwrap();
+    let _player = game.player_mobj().unwrap();
     game.tick(&[TickCommand::default()]);
     // P_CalcHeight: viewz = mo->z + viewheight (floor 0, height 41).
     let player_state = game.players()[0].clone();
