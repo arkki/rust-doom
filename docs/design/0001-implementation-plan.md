@@ -384,6 +384,10 @@ golden snapshot; two identical replays produce byte-identical state;
 
 ### M4 — doom-render: framebuffer and software world renderer
 
+Status: **core complete** — walls, floors, ceilings, texture compositing,
+golden frame locked by analytic assertions. Sprites (`r_things`) and the
+sky texture remain; both are additive on top of the locked frame.
+
 - [ ] `Frame`: 320×200 indexed framebuffer with column/span write helpers;
   palette + colormap application (light diminishing) as separate types
   (ADR decision 7).
