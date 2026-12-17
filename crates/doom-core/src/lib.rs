@@ -12,6 +12,7 @@ use doom_wad as _;
 
 pub mod arena;
 pub mod fixed;
+pub mod game;
 pub mod input;
 pub mod keys;
 pub mod level;

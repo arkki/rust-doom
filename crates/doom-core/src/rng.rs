@@ -57,4 +57,17 @@ impl Rng {
         self.prnd_index = 0;
         self.rnd_index = 0;
     }
+
+    /// The raw state as plain bytes, for serialised game state.
+    pub fn state_bytes(&self) -> (u8, u8) {
+        (self.prnd_index, self.rnd_index)
+    }
+
+    /// Rebuilds a state from serialised bytes.
+    pub fn from_byte_state(prnd_index: u8, rnd_index: u8) -> Rng {
+        Rng {
+            prnd_index,
+            rnd_index,
+        }
+    }
 }
