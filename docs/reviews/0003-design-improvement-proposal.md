@@ -137,3 +137,14 @@ commit once approved; 2.5 and 2.6 are TDD cycles in the current milestone.
   trees); Chocolate DOOM stays the single behavioural reference.
 - Variable-width math backends, GPU renderers, netplay: unchanged from
   ADR 0001's alternatives table.
+
+## Outcome (2026-12-17)
+
+Option A was chosen and implemented: `crates/doom-render/tests/frame_analytic.rs`
+asserts the golden frame against values derived from the fixture's known
+geometry — the east wall's screen span (columns 106–213), its bottom edge
+(row 134, the vanilla projection of the 41-unit eye height), the ceiling
+edge (row 28), texture presence inside the span, the north wall's coverage
+of the left edge, and the floor fill below the wall. The design doc's
+visual-review gate is satisfied by these assertions; the PNG stays
+committed for anyone who wants to look.
