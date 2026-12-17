@@ -13,7 +13,7 @@ use crate::input::TickCommand;
 use crate::level::{BlockCursor, Level, LevelError, build_level, point_in_subsector};
 use crate::mobj::{MFlags, Mobj, MobjSpawn, ON_CEILING_Z, ON_FLOOR_Z};
 use crate::rng::Rng;
-use crate::tables::Angle;
+use crate::tables::{ANG90, Angle};
 use doom_wad::WadSet;
 
 /// Line flags from `doomdata.h`.
@@ -78,15 +78,8 @@ pub struct PlatThinker {
 pub enum Thinker {
     Door(DoorThinker),
     Plat(PlatThinker),
-}
-
-impl Thinker {
-    fn sector(&self) -> u16 {
-        match self {
-            Thinker::Door(door) => door.sector,
-            Thinker::Plat(plat) => plat.sector,
-        }
-    }
+    /// The mobj thinker: `P_MobjThinker` runs for every mobj.
+    Mobj(Handle<Mobj>),
 }
 
 /// `result_e` from `T_MovePlane`.
@@ -96,6 +89,36 @@ pub enum MoveResult {
     PastDest,
     Crushed,
 }
+
+/// `MAXMOVE` from `p_local.h`.
+pub const MAX_MOVE: Fixed = Fixed(30 * 65_536);
+/// `STOPSPEED` from `p_mobj.c`.
+pub const STOP_SPEED: Fixed = Fixed(0x1000);
+/// `FRICTION` from `p_mobj.c`.
+pub const FRICTION: Fixed = Fixed(0xe800);
+/// `GRAVITY` from `p_local.h`.
+pub const GRAVITY: Fixed = Fixed(65_536);
+/// `VIEWHEIGHT` from `p_local.h`.
+pub const MAX_BOB: Fixed = Fixed(0x100000);
+pub const VIEW_HEIGHT: Fixed = Fixed(41 * 65_536);
+
+/// Port of `player_t` (the movement-relevant fields; weapons/powers arrive
+/// with their ports).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Player {
+    pub mo: Handle<Mobj>,
+    /// Last tick's command (`player->cmd`).
+    pub cmd: TickCommand,
+    pub view_z: Fixed,
+    pub view_height: Fixed,
+    pub bob: Fixed,
+    pub health: i32,
+    pub usedown: bool,
+    pub attackdown: bool,
+}
+
+// Thinkers carry their sector in their payloads (Door/Plat) or via the
+// mobj arena (Mobj); the removal path matches per variant.
 
 /// The working state of one `P_CheckPosition` run, returned alongside the
 /// verdict instead of living in globals.
@@ -147,6 +170,8 @@ pub struct Game {
     thinkers: Arena<Thinker>,
     /// Per-sector mover link, port of `sector_t::specialdata`.
     sector_specialdata: Vec<Option<Handle<Thinker>>>,
+    /// The players (single-player v1).
+    players: Vec<Player>,
     /// Heads of the sector thing lists, port of `sector_t::thinglist`.
     sector_thing_heads: Vec<Option<Handle<Mobj>>>,
     /// Heads of the blockmap thing lists, flattened (column-major).
@@ -181,6 +206,7 @@ impl Game {
             mobjs: Arena::new(),
             thinkers: Arena::new(),
             sector_specialdata: vec![None; sector_count],
+            players: Vec::new(),
             pending_line_crosses: Vec::new(),
             teleport_candidate: None,
             player_mobj: None,
@@ -206,6 +232,16 @@ impl Game {
                         },
                     );
                     game.mobj_mut(handle).unwrap().player = true;
+                    game.players.push(Player {
+                        mo: handle,
+                        cmd: TickCommand::default(),
+                        view_z: Fixed(0),
+                        view_height: VIEW_HEIGHT,
+                        bob: Fixed(0),
+                        health: 100,
+                        usedown: false,
+                        attackdown: false,
+                    });
                     game.player_mobj = Some(handle);
                 }
                 14 => {
@@ -275,6 +311,8 @@ impl Game {
         });
         // Port of P_SetThingPosition at spawn.
         self.set_thing_position(handle);
+        // Every mobj is also a thinker (vanilla P_AddThinker).
+        self.thinkers.insert(Thinker::Mobj(handle));
         handle
     }
 
@@ -417,20 +455,189 @@ impl Game {
         self.player_mobj
     }
 
+    /// The players, read-only (for the renderer's camera).
+    pub fn players(&self) -> &[Player] {
+        &self.players
+    }
+
+    /// Port of `P_PlayerThink` (the movement path) + `P_MovePlayer`.
+    fn think_player(&mut self, index: usize) {
+        let cmd = self.players[index].cmd;
+        let mo = self.players[index].mo;
+        let mobj = *self.mobjs.get(mo).expect("player mobj");
+        // P_MovePlayer.
+        let new_angle = Angle(
+            mobj.angle
+                .0
+                .wrapping_add((cmd.angle_turn as i32 as i64).wrapping_mul(65_536) as u32),
+        );
+        self.mobjs.get_mut(mo).unwrap().angle = new_angle;
+        let on_ground = mobj.z.0 <= mobj.floor_z.0;
+        if cmd.forward_move != 0 && on_ground {
+            self.thrust(new_angle, i32::from(cmd.forward_move) * 2048);
+        }
+        if cmd.side_move != 0 && on_ground {
+            self.thrust(
+                Angle(new_angle.0.wrapping_sub(ANG90.0)),
+                i32::from(cmd.side_move) * 2048,
+            );
+        }
+        // Use button: edge triggered.
+        if cmd.buttons & 2 != 0 {
+            if !self.players[index].usedown {
+                self.use_lines(mo);
+                self.players[index].usedown = true;
+            }
+        } else {
+            self.players[index].usedown = false;
+        }
+        // P_CalcHeight.
+        let mobj = *self.mobjs.get(mo).unwrap();
+        let bob = ((mobj.mom_x * mobj.mom_x).0 + (mobj.mom_y * mobj.mom_y).0) >> 2;
+        let bob = bob.min(MAX_BOB.0);
+        self.players[index].bob = Fixed(bob);
+        self.players[index].view_z = mobj.z + VIEW_HEIGHT;
+    }
+
+    /// Port of `P_Thrust`.
+    fn thrust(&mut self, angle: Angle, move_amount: i32) {
+        let fine = angle.0 >> crate::tables::ANGLE_TO_FINE_SHIFT;
+        let fine = fine as usize & crate::tables::FINEMASK as usize;
+        let mo = match self.players.first() {
+            Some(player) => player.mo,
+            None => return,
+        };
+        let mobj = self.mobjs.get_mut(mo).unwrap();
+        mobj.mom_x.0 +=
+            (((move_amount as i64) * (crate::tables::finecosine()[fine] as i64)) >> 16) as i32;
+        mobj.mom_y.0 +=
+            (((move_amount as i64) * (crate::tables::finesine()[fine] as i64)) >> 16) as i32;
+    }
+
+    /// Port of `P_MobjThinker` (movement path; states arrive later).
+    fn think_mobj(&mut self, handle: Handle<Mobj>) -> Result<(), ()> {
+        let mobj = *self.mobjs.get(handle).ok_or(())?;
+        if mobj.mom_x.0 != 0 || mobj.mom_y.0 != 0 {
+            self.think_mobj_xy(handle, mobj)?;
+        }
+        let mobj = *self.mobjs.get(handle).ok_or(())?;
+        if mobj.z.0 != mobj.floor_z.0 || mobj.mom_z.0 != 0 {
+            self.think_mobj_z(handle, mobj)?;
+        }
+        Ok(())
+    }
+
+    /// Port of `P_XYMovement` (with the player slide simplified to a stop:
+    /// a recorded deviation pending `P_SlideMove`'s port).
+    fn think_mobj_xy(&mut self, handle: Handle<Mobj>, mobj: Mobj) -> Result<(), ()> {
+        let mut xmove = mobj.mom_x.0.clamp(-MAX_MOVE.0, MAX_MOVE.0);
+        let mut ymove = mobj.mom_y.0.clamp(-MAX_MOVE.0, MAX_MOVE.0);
+        loop {
+            let (ptryx, ptryy);
+            if xmove > MAX_MOVE.0 / 2 || ymove > MAX_MOVE.0 / 2 {
+                ptryx = mobj.x.0 + xmove / 2;
+                ptryy = mobj.y.0 + ymove / 2;
+                xmove >>= 1;
+                ymove >>= 1;
+            } else {
+                ptryx = mobj.x.0 + xmove;
+                ptryy = mobj.y.0 + ymove;
+                xmove = 0;
+                ymove = 0;
+            }
+            if !self.try_move(handle, Fixed(ptryx), Fixed(ptryy)) {
+                if mobj.player {
+                    // P_SlideMove port pending; stop for now (deviation).
+                    let m = self.mobjs.get_mut(handle).unwrap();
+                    m.mom_x = Fixed(0);
+                    m.mom_y = Fixed(0);
+                } else {
+                    let m = self.mobjs.get_mut(handle).unwrap();
+                    m.mom_x = Fixed(0);
+                    m.mom_y = Fixed(0);
+                }
+                break;
+            }
+            if xmove == 0 && ymove == 0 {
+                break;
+            }
+        }
+        let mobj = *self.mobjs.get(handle).ok_or(())?;
+        // Friction tail.
+        let on_ground = mobj.z.0 <= mobj.floor_z.0;
+        let (cmd_forward, cmd_side) = if mobj.player {
+            match self.players.iter().find(|p| p.mo == handle) {
+                Some(player) => (player.cmd.forward_move, player.cmd.side_move),
+                None => (0, 0),
+            }
+        } else {
+            (0, 0)
+        };
+        if mobj.mom_x.0 > -STOP_SPEED.0
+            && mobj.mom_x.0 < STOP_SPEED.0
+            && mobj.mom_y.0 > -STOP_SPEED.0
+            && mobj.mom_y.0 < STOP_SPEED.0
+            && (!mobj.player || (cmd_forward == 0 && cmd_side == 0))
+        {
+            let m = self.mobjs.get_mut(handle).unwrap();
+            m.mom_x = Fixed(0);
+            m.mom_y = Fixed(0);
+        } else if on_ground {
+            let m = self.mobjs.get_mut(handle).unwrap();
+            m.mom_x = mobj.mom_x * FRICTION;
+            m.mom_y = mobj.mom_y * FRICTION;
+        }
+        Ok(())
+    }
+
+    /// Port of `P_ZMovement` (the player and generic paths).
+    fn think_mobj_z(&mut self, handle: Handle<Mobj>, mobj: Mobj) -> Result<(), ()> {
+        let mut momz = mobj.mom_z.0;
+        if !mobj.flags.any(MFlags::NOGRAVITY) {
+            if momz == 0 {
+                momz = -2 * GRAVITY.0;
+            } else {
+                momz -= GRAVITY.0;
+            }
+        }
+        let mut z = mobj.z.0 + momz;
+        if z <= mobj.floor_z.0 {
+            if momz < 0 {
+                momz = 0;
+            }
+            z = mobj.floor_z.0;
+        }
+        if z + mobj.height.0 > mobj.ceiling_z.0 {
+            if momz > 0 {
+                momz = 0;
+            }
+            z = mobj.ceiling_z.0 - mobj.height.0;
+        }
+        let m = self.mobjs.get_mut(handle).unwrap();
+        m.z = Fixed(z);
+        m.mom_z = Fixed(momz);
+        Ok(())
+    }
+
     /// The tick counter since level start.
     pub fn tick_count(&self) -> u32 {
         self.state.tick
     }
     /// Advances the world one tick, consuming one command per player.
     ///
-    /// Port of `G_Ticker`'s per-level work (staged): thinkers tick in slot
-    /// order with removals applied after the pass (the determinism
-    /// contract), then queued line crosses dispatch.
+    /// Port of `G_Ticker`/`P_Ticker`'s per-level work: player think first
+    /// (sets momentum), then the thinker pass in slot order with removals
+    /// applied after it (the determinism contract), then queued line
+    /// crosses.
     pub fn tick(&mut self, commands: &[TickCommand]) {
-        let _ = commands; // player think wiring arrives with p_user.c
-        // Thinkers: iterate live slots in order; removals after the pass.
+        // Player think (P_Ticker's per-player loop).
+        let commands = commands.first().copied().unwrap_or_default();
+        if let Some(player) = self.players.first_mut() {
+            player.cmd = commands;
+            self.think_player(0);
+        }
+        // Thinker pass: slot order; removals after the pass.
         let mut remove_slots = Vec::new();
-        let mut spawn_requests = Vec::new();
         for slot in 0..self.thinkers.slots_len() {
             if !self.thinkers.slot_is_live(slot) {
                 continue;
@@ -440,9 +647,13 @@ impl Game {
             match self.thinkers.slot_value(slot).cloned() {
                 Some(Thinker::Door(door)) => match self.think_door(&door) {
                     Ok(()) => {}
-                    Err(updated) => spawn_requests.push((handle, Thinker::Door(updated))),
+                    Err(_) => remove_slots.push(slot),
                 },
                 Some(Thinker::Plat(plat)) => match self.think_plat(&plat) {
+                    Ok(()) => {}
+                    Err(()) => remove_slots.push(slot),
+                },
+                Some(Thinker::Mobj(mobj)) => match self.think_mobj(mobj) {
                     Ok(()) => {}
                     Err(()) => remove_slots.push(slot),
                 },
@@ -453,7 +664,19 @@ impl Game {
         for slot in remove_slots {
             let handle = Handle::from_parts(slot as u32, self.thinkers.slot_generation(slot));
             let thinker = self.thinkers.remove(handle).expect("live thinker");
-            self.sector_specialdata[thinker.sector() as usize] = None;
+            match thinker {
+                Thinker::Door(_) => {}
+                Thinker::Plat(plat) => {
+                    self.sector_specialdata[plat.sector as usize] = None;
+                }
+                Thinker::Mobj(mo) => {
+                    // Remove the mobj body too (vanilla frees it here).
+                    let _ = self.mobjs.remove(mo);
+                    if self.player_mobj == Some(mo) {
+                        self.player_mobj = None;
+                    }
+                }
+            }
         }
         // Line crosses dispatch (W1 types).
         for (line_index, old_side, mover) in self.take_pending_line_crosses() {
