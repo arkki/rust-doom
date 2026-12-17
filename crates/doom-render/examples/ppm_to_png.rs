@@ -15,7 +15,7 @@ fn chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let mut out = (data.len() as u32).to_be_bytes().to_vec();
     out.extend_from_slice(tag);
     out.extend_from_slice(data);
-    let mut crc = crc32(&out);
+    let crc = crc32(&out);
     out.extend_from_slice(&crc.to_be_bytes());
     out
 }
@@ -25,7 +25,11 @@ fn crc32(data: &[u8]) -> u32 {
     for (i, entry) in table.iter_mut().enumerate() {
         let mut c = i as u32;
         for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
         *entry = c;
     }
@@ -37,8 +41,12 @@ fn crc32(data: &[u8]) -> u32 {
 }
 
 fn main() {
-    let src = std::env::args().nth(1).unwrap_or_else(|| "/tmp/opencode/golden-frame.ppm".into());
-    let dst = std::env::args().nth(2).unwrap_or_else(|| "golden-frame.png".into());
+    let src = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "/tmp/opencode/golden-frame.ppm".into());
+    let dst = std::env::args()
+        .nth(2)
+        .unwrap_or_else(|| "golden-frame.png".into());
     let ppm = std::fs::read(&src).expect("read ppm");
     // Parse P6 header: "P6\n<w> <h>\n255\n" (tokens may span lines).
     let text = String::from_utf8_lossy(&ppm[..ppm.len().min(64)]).into_owned();
@@ -52,10 +60,16 @@ fn main() {
         let mut found = 0;
         let bytes = &ppm;
         while found < 3 {
-            while bytes[pos].is_ascii_whitespace() { pos += 1; }
-            while !bytes[pos].is_ascii_whitespace() { pos += 1; }
+            while bytes[pos].is_ascii_whitespace() {
+                pos += 1;
+            }
+            while !bytes[pos].is_ascii_whitespace() {
+                pos += 1;
+            }
             found += 1;
-            while bytes[pos].is_ascii_whitespace() { pos += 1; }
+            while bytes[pos].is_ascii_whitespace() {
+                pos += 1;
+            }
         }
         pos
     };
@@ -93,7 +107,9 @@ fn main() {
         zdata.extend_from_slice(&nlen.to_le_bytes());
         zdata.extend_from_slice(block);
         chunks_out = rest;
-        if rest.is_empty() { break; }
+        if rest.is_empty() {
+            break;
+        }
     }
     zdata.extend_from_slice(&adler32(&raw_image).to_be_bytes());
     png.extend_from_slice(&chunk(b"IDAT", &zdata));

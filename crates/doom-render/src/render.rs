@@ -141,8 +141,14 @@ fn draw_wall_range(
     frame: &mut Frame,
 ) {
     let line = &level.lines[seg.linedef as usize];
-    // The front sidedef's middle texture: single-sided walls render it as
-    // the wall; two-sided walls as the door slab.
+    // Single-sided walls draw the middle texture full-height. Two-sided
+    // walls get upper/lower/middle split by the opening — the middle only
+    // when the opening is closed (upper == lower), otherwise the doorway
+    // shows through. Upper/lower texture drawing lands with the visplane
+    // port.
+    if line.back_sector.is_some() {
+        return;
+    }
     let Some(side) = line.side_right else { return };
     let side = &level.sides[side as usize];
     let texture = side.middle_texture;
@@ -155,8 +161,10 @@ fn draw_wall_range(
     let view_z = view.z.0;
     for x in seg.x1.max(0)..seg.x2.min(WIDTH as i32) {
         let scale = scale_at(seg, x);
-        let top_y = CENTER_Y - (((ceiling - view_z) as i64 * scale.0 as i64) >> 16);
-        let bottom_y = CENTER_Y - (((floor - view_z) as i64 * scale.0 as i64) >> 16);
+        // Both operands are 16.16 fixed: the product is 32.32, so the
+        // screen offset needs >> 32.
+        let top_y = CENTER_Y - (((ceiling - view_z) as i64 * scale.0 as i64) >> 32);
+        let bottom_y = CENTER_Y - (((floor - view_z) as i64 * scale.0 as i64) >> 32);
         let top = top_y.max(0) as usize;
         let bottom = (bottom_y as usize).min(HEIGHT - 1);
         if bottom < top {
