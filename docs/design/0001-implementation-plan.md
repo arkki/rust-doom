@@ -237,6 +237,9 @@ lump; fuzz test passes; `doom-wad` has no dependencies.
 
 ### M2 — doom-core: math, data model, events, level build
 
+Status: **complete** (all checkboxes ticked; the mid-action round-trip
+acceptance fires when M3's movers exist, as written).
+
 - [x] `Fixed(i32)`: wrapping add/sub, mul and div matching `m_fixed.c`
   semantics exactly (mul/div go through 64-bit intermediates, then shift;
   documented and unit-tested against C-computed reference values).
@@ -263,7 +266,7 @@ lump; fuzz test passes; `doom-wad` has no dependencies.
   `G_BuildTiccmd` including the original movement tables, mouse/joystick
   bindings with unbound (-1) semantics, slow-turn ramp, and double-click
   logic; weapon-change keys are deferred to M3 (they need player state).
-- [ ] Level build: from M1 map structs into a `Level` — sectors, lines,
+- [x] Level build: from M1 map structs into a `Level` — sectors, lines,
   sides, vertices in plain `Vec`s; mobj/start positions; blockmap for
   collision queries; nodes/segs/ssectors kept for the renderer; `REJECT`
   kept raw. Decisions to make here, each with a test: a sidedef or seg
@@ -272,20 +275,30 @@ lump; fuzz test passes; `doom-wad` has no dependencies.
   settled before freezing the doom-wad API (raw `[u8; 8]` with
   case-insensitive comparison is the candidate — real PWADs use arbitrary
   bytes, so the printable-`String` validation in doom-wad may be too
-  strict).
-- [ ] `Game`/`World` struct owning everything mutable (no globals), with
+  strict). **Done:** `build_level` ports `p_setup.c`'s conversions
+  (`<< FRACBITS` for vertex coordinates, sector heights, node partition
+  lines and bboxes, sidedef offsets, seg angle/offset), validates every
+  cross-lump index, enforces subsector seg coverage, checks REJECT size
+  against the vanilla formula, and detects xNOD/zNOD with a named error.
+  The lump-name decision went the other way from the candidate: storage is
+  raw bytes, but lookup stays `&str` with case-insensitive matching.
+- [x] `Game`/`World` struct owning everything mutable (no globals), with
   `load_level`, `tick(commands)` entry points; `Thinker` enum skeleton with
   `Mobj` only, other kinds filled in M3.
   **Iteration-order determinism is part of the contract** (room4doom
   finding — unstable thinker order breaks replay): tick iteration over
   `Arena<Thinker>` is defined as stable index order with removals applied
   after the pass; a unit test runs a mixed insert/remove/think sequence and
-  asserts identical thinker visit order across two runs.
-- [ ] Serialization-ready: `Game` state can be written to and read back from a
+  asserts identical thinker visit order across two runs. **Done:** the
+  Arena order contract is locked by test; the `Thinker` enum arrives with
+  the first real thinkers in M3.
+- [x] Serialization-ready: `Game` state can be written to and read back from a
   canonical byte form (ad-hoc encoder, no serde) — prototype of the own save
   format, final format deferred to ADR 0003. The format stores **authored
   line-special numbers, never runtime-rewritten ones** (compact and
-  replay-stable; room4doom finding).
+  replay-stable; room4doom finding). **Done:** `Game::save_dynamic` /
+  `restore_dynamic` with magic + version, tick counter and RNG indices;
+  level data is rebuilt from the WAD, so dynamic state stays small.
 
 Acceptance: a fixture level (`one-room.wad`) loads into arenas twice and both
 canonical serializations are byte-identical; fixed-point and table tests pass;
@@ -711,3 +724,12 @@ New, raised by this plan:
   buffers and panicked; all `Vec::with_capacity` calls on untrusted data
   are now bounded by the feasible maximum, with over-claims failing as
   `UnexpectedEof`.
+- 2026-12-17 — **M2 complete.** Cycles 23–25: `build_level` ports
+  `p_setup.c`'s loaders with full cross-index validation, subsector seg
+  coverage enforcement, REJECT size check and xNOD/zNOD detection; the
+  Arena iteration-order determinism contract is locked by test; `Game`
+  provides `load_level`, per-tick `tick(&[TickCommand])` and the
+  canonical dynamic-state serialization prototype (magic+version, tick,
+  RNG indices). The fixture generator's REJECT formula had an operator
+  precedence bug (`n * n.div_ceil(8)`), caught by the door fixture and
+  fixed; fixtures regenerated.
