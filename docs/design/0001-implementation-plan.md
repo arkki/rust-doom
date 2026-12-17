@@ -32,6 +32,12 @@ Rules for whoever executes it:
    `blocked(reason)` and move to the next unblocked task rather than waiting.
 7. New milestone-level discoveries become new checkboxes here, not private
    notes in code.
+8. **Deviation governance** (from the external reviews): any behavioural
+   difference from Chocolate DOOM requires a `DEVIATIONS.md` entry in the
+   same commit stating what changed, why, and what was given up; a
+   deviation without a cited reason is rejected in review. From M3 on, the
+   canonical cross-references are `crates/doom-core/SPECIALS.md` (specials
+   ↔ fixture WADs) and `crates/doom-core/DEVIATIONS.md`.
 
 ## 2. Environment state and constraints
 
@@ -413,12 +419,13 @@ Acceptance: every fixture WAD runs end-to-end headless; demo record→playback
 round-trips byte-identically; shareware smoke test works locally; the whole
 workspace still has zero external dependencies.
 
-### M7 — Platform layer, SDL 3 backend, audio (BLOCKED on crates.io)
+### M7 — Platform shell (BLOCKED on crates.io)
 
 Gated on the proxy allowlist taking effect for `crates.io`,
 `index.crates.io`, `static.crates.io` (§2); a checker automation announces
-when unblocked. Work order per ADR decisions 2, 7, 8, 9; crate choices via
-the ADR 0002 spike.
+when unblocked. Work order per ADR decisions 2, 7, 8; crate choices via
+the ADR 0002 spike. Audio moved to its own M8 after the external reviews
+showed it is a milestone-sized subsystem.
 
 **Sandbox note (2026-12-16, from `scripts/egress-check.sh`):** provisioned
 sandboxes render their allowlist at launch, so the policy change requires
@@ -435,17 +442,8 @@ standing preference of avoiding the crates.io registry.
   config bindings produced a real corruption bug) and persistent user
   configuration written on exit, read on start (room4doom finding).
 - [ ] `doom-platform-sdl`: window, present (indexed→RGBA + nearest-neighbour
-  scale), input translation, audio sink — the only crate allowed to touch
-  SDL.
-- [ ] `s_sound.c` device side: mixer consuming `SoundCommand`s; MIDI playback
-  through a GPL-2-compatible synthesizer chosen by the spike. Specify the
-  whole audio path now (Doom2Rust findings): the MUS lump sequencer and the
-  `GENMIDI` instrument-lump parsing live in doom-core (MUS→MIDI conversion
-  via the `mus2mid` port only if the chosen synth needs it — room4doom
-  finding); the SFX mixer spec (rate conversion, pan/volume formulas,
-  per-channel semantics matched to `i_sdlsound.c`, lazy lump loading, a
-  missing `ds*` lump is silent, not fatal); the decision between MIDI-file
-  music and MUS-direct synthesis (both occur in PWADs).
+  scale), input translation — the only crate allowed to touch SDL. The
+  `AudioSink` part of the trait is stubbed in M7 and implemented in M8.
 - [ ] Aspect-ratio-correct integer scaling for window presentation, ported
   from Chocolate's `i_scale.c` (nearest-neighbour alone letterboxes
   incorrectly on non-4:3 windows; Doom2Rust finding).
@@ -455,8 +453,48 @@ standing preference of avoiding the crates.io registry.
 - [ ] Windows build as backend-only work (ADR decision 13) — its own
   milestone entry once Linux is stable.
 
-Acceptance: windowed play of a fixture WAD with sound on Linux; CI licence
+Acceptance: windowed play of a fixture WAD on Linux (silent); CI licence
 check enforces GPL-2 compatibility.
+
+### M8 — Audio pipeline (BLOCKED on crates.io, after M7)
+
+- [ ] `s_sound.c` device side: SFX mixer consuming `SoundCommand`s, with
+  the semantics specified in advance (Doom2Rust findings): rate
+  conversion, pan/volume formulas and per-channel behaviour matched to
+  `i_sdlsound.c` as the reading reference, lazy lump loading, a missing
+  `ds*` lump is silent, not fatal.
+- [ ] MUS lump sequencer and `GENMIDI` instrument-lump parsing in
+  doom-core; MUS→MIDI conversion via the `mus2mid` port only if the chosen
+  synth needs it (room4doom finding); decide between MIDI-file music and
+  MUS-direct synthesis — both occur in PWADs.
+- [ ] Synthesizer decision via the ADR 0002 spike: hand-rolled OPL2 core
+  (proven feasible in both reviewed Rust ports; integer-only, fits the
+  no-crate preference) versus a GPL-2-compatible synth crate.
+- [ ] `doom` binary plays fixtures with sound; headless remains silent.
+
+Acceptance: windowed play of a fixture WAD with sound effects and music on
+Linux; a headless run is byte-identical with and without the audio
+backend (audio must not touch simulation state).
+
+### M9 — Extended map formats and Boom binary lumps (after v1)
+
+Modern PWADs frequently ship ZDoom-built nodes (XNOD/ZNOD) and the
+`SWITCHES`/`ANIMATED` binary lumps; without these, a meaningful share of
+community WADs fails or silently misbehaves (both external reviews). v1
+(M2/M6) **detects and errors clearly**, naming the unsupported format.
+
+- [ ] XNOD (uncompressed) node reader in doom-wad + level-build support,
+  with real-PWAD-derived test data (never id assets).
+- [ ] `SWITCHES` and `ANIMATED` binary lump parsers + switch/animation
+  behaviour in the simulation, fixture-driven.
+- [ ] ZNOD (compressed) only if real test data is available; otherwise
+  keep the clear error.
+- [ ] UMAPINFO remains out of scope unless requested later (ADR open
+  question list).
+
+Acceptance: PWADs built with modern node builders load and play; animated
+flats and switch textures work on fixtures; the detect-and-error path is
+still covered for ZNOD.
 
 ## 5. Testing and quality gates (implements ADR decision 14)
 
@@ -507,6 +545,22 @@ the explicit bless flag, and the regeneration commit must contain the reason
 (game rule intentionally changed / renderer fix). Silent regeneration is not
 accepted.
 
+**Golden infrastructure (one shape for every golden class, built in M6).**
+All golden classes — byte frames, tick-state snapshots, long-run hashes —
+share:
+
+- one bless convention: an explicit `--bless` flag on the
+  `doom-headless` binary, never an environment variable side effect;
+- one verify mode: `doom-headless --verify <fixture>` drives tick
+  snapshots, frame bytes and hash text for the same run, so all classes are
+  checked by the same command;
+- byte-exact files only for short fixtures; hash text
+  (`tick, state_fnv1a, frame_fnv1a`) for long runs;
+- the named CI determinism workflow consumes the same verify mode, so CI
+  and local runs never diverge;
+- the IWAD-gated long-run regression is the same verify mode pointed at a
+  real map when `DOOM1.WAD` is present, skipping with a note otherwise.
+
 ## 6. Commit protocol
 
 - Conventional commits: `feat(scope): …`, `fix(scope): …`, `test: …`,
@@ -523,7 +577,9 @@ M0 scaffolding
  └─ M1 doom-wad ── M2 core math/data/level ── M3 simulation ─┐
                                                              ├─ M6 binaries/replay
                               M4 renderer ── M5 UI ──────────┘
-M7 platform/SDL/audio — blocked on crates.io; ADR 0002 spike first
+M7 platform shell — blocked on crates.io; ADR 0002 spike first
+ └─ M8 audio pipeline
+M9 extended formats (XNOD, SWITCHES/ANIMATED) — after v1, any time post-M6
 ```
 
 M4 may start as soon as M2 lands (it reads level data, not live game
@@ -638,3 +694,11 @@ New, raised by this plan:
   CI-safe regression run, MUS/`GENMIDI` and SFX-mixer specification,
   aspect-correct scaling, typed config bindings, and a new open question on
   XNOD/ZNOD nodes and `SWITCHES`/`ANIMATED` lumps.
+- 2026-12-17 — improvement proposal (`docs/reviews/0003`) approved in full
+  and applied: **M7 restaged as "platform shell" (silent) with M8 as the
+  audio pipeline and a new M9 for extended map formats** (XNOD +
+  `SWITCHES`/`ANIMATED`, after v1); golden infrastructure unified into one
+  §5 subsection (single bless flag, one verify mode, named CI workflow);
+  deviation governance added to the execution protocol (§1 rule 8). The
+  M2-level code changes (lump-name `[u8; 8]` freeze, map-parser fuzz
+  extension) are TDD cycles in the current milestone.
