@@ -827,3 +827,16 @@ New, raised by this plan:
   parse). The committed golden frame now shows the textured wall band
   with black gaps where unported features (visplanes, sprites) belong.
   **Visual review of `golden-frame.png` is the current manual gate.**
+- 2026-12-17 — the visual-review gate was replaced by analytic assertions
+  (owner-approved Option A, `docs/reviews/0003` outcome): `frame_analytic.rs`
+  pins the east wall's projected rows (28..135, vanilla arithmetic-shift
+  rounding), its screen span (106..213), texture presence through the span,
+  the north/south wall coverage at the frame edges, and perspective floor
+  texels against the documented unprojection (±1 texel for fixed-point
+  rounding). The golden frame and PNG stay committed for anyone who wants
+  to look. Visplanes landed as per-pixel flat casting (`R_DrawPlane`'s
+  geometric equivalent); a lateral-scale bug (plain units consumed as
+  fixed) and a missing `>> 16` on the flat distance were both caught by
+  the analytic tests. A hand-rolled PNG verifier (CRC, deflate, adler32,
+  all pixels) was added after the encoder's CRC-over-length bug was caught
+  when a real viewer rejected the file.
