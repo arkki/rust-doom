@@ -805,3 +805,16 @@ New, raised by this plan:
   and the countdown persistence bug (Waiting state never wrote its
   decrement) caught by the lift test. Dispatch: use-triggered 1/11/62,
   cross-triggered 39 via the queue.
+- 2026-12-17 — cycles 34–38: `P_PlayerThink`/`P_MovePlayer`/`P_Thrust`/
+  `P_CalcHeight` and the `P_MobjThinker` XY/Z movement chain (stepping,
+  friction, gravity) wired into the ticker; map-thing spawning (player
+  start, teleport dest); golden tick snapshot committed with the BLESS
+  flow; `DEVIATIONS.md` and `SPECIALS.md` created. M4 started: the
+  320×200 `Frame` with column/span primitives, seg projection (pinhole
+  math in i64 after the tangent-table attempt overflowed), wall rendering
+  with patch-composited textures (the fixture's PATCH1 column-stride bug
+  caught by the parse), solid floor/ceiling fills (visplane port pending —
+  DEVIATIONS entry), and the first committed golden frame
+  (`crates/doom-render/tests/golden/one-room.frame`, PPM dump via
+  `cargo run -p doom-render --example ppm`). **The golden frame and the
+  fixture textures await human visual review.**
