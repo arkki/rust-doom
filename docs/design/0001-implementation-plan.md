@@ -231,36 +231,62 @@ lump; fuzz test passes; `doom-wad` has no dependencies.
 
 ### M2 — doom-core: math, data model, events, level build
 
-- [ ] `Fixed(i32)`: wrapping add/sub, mul and div matching `m_fixed.c`
+- [x] `Fixed(i32)`: wrapping add/sub, mul and div matching `m_fixed.c`
   semantics exactly (mul/div go through 64-bit intermediates, then shift;
   documented and unit-tested against C-computed reference values).
-- [ ] `Angle(u32)` with `to_fixed`/`from_fixed`; masks like the original.
-- [ ] Trig tables ported from `tables.c`: `finesine`/`finecosine`
-  (`sintable` shifted by ANG90), `finetangent`. Generate at startup with the
-  same algorithm/arrays as upstream; a unit test compares a spread of sampled
-  values against the original table values recorded in the test.
-- [ ] RNG port of `m_random.c`: the 256-byte random table, `P_Random`
-  semantics, state inside game state (ADR decision 3). No `rand` crate.
-- [ ] `Arena<T>` + `Handle<T>`: typed slab with generation counters, removal
+  Implemented as `std::ops` traits (`Add`/`Sub` wrap; `Mul`/`Div` port
+  `FixedMul`/`FixedDiv` including the saturation extremes and the C
+  `abs(INT_MIN)` wrap on the overflow check). Reference values were computed
+  by compiling the original C formulas directly.
+- [x] `Angle(u32)` as a wrapping `Angle` newtype with `ANG45/90/180/270`;
+  masks like the original.
+- [x] Trig tables ported verbatim from `tables.c`: `FINESINE` (10 240
+  entries), `FINETANGENT` (4 096), `finecosine` as the quarter-turn slice;
+  `ANGLETOFINESHIFT` = 19 (`angle >> 19`). Sampled values in tests are taken
+  from the upstream arrays.
+- [x] RNG port of `m_random.c`: the 256-byte random table, `P_Random`
+  semantics (advance-then-index), separate gameplay (`p_random`) and
+  cosmetic (`random`) indices, state inside game state (ADR decision 3).
+  No `rand` crate.
+- [x] `Arena<T>` + `Handle<T>`: typed slab with generation counters, removal
   invalidates old handles, iteration order stable; unit tests for reuse and
   stale-handle rejection (ADR decision 4).
-- [ ] `Event` enum and input state; `TickCommand` (port of `ticcmd_t`:
+- [x] `Event` enum and input state; `TickCommand` (port of `ticcmd_t`:
   forward/side/up move, angle turn, buttons) built from input state by the
-  game, one per player per tick (ADR decision 8).
+  game, one per player per tick (ADR decision 8). `InputState` ports
+  `G_BuildTiccmd` including the original movement tables, mouse/joystick
+  bindings with unbound (-1) semantics, slow-turn ramp, and double-click
+  logic; weapon-change keys are deferred to M3 (they need player state).
 - [ ] Level build: from M1 map structs into a `Level` — sectors, lines,
   sides, vertices in plain `Vec`s; mobj/start positions; blockmap for
   collision queries; nodes/segs/ssectors kept for the renderer; `REJECT`
-  kept raw.
+  kept raw. Decisions to make here, each with a test: a sidedef or seg
+  referencing a missing sector is a `LevelBuildError` (no invented sentinel
+  sector — see §8, Doom2Rust finding); the lump-name representation is
+  settled before freezing the doom-wad API (raw `[u8; 8]` with
+  case-insensitive comparison is the candidate — real PWADs use arbitrary
+  bytes, so the printable-`String` validation in doom-wad may be too
+  strict).
 - [ ] `Game`/`World` struct owning everything mutable (no globals), with
   `load_level`, `tick(commands)` entry points; `Thinker` enum skeleton with
   `Mobj` only, other kinds filled in M3.
+  **Iteration-order determinism is part of the contract** (room4doom
+  finding — unstable thinker order breaks replay): tick iteration over
+  `Arena<Thinker>` is defined as stable index order with removals applied
+  after the pass; a unit test runs a mixed insert/remove/think sequence and
+  asserts identical thinker visit order across two runs.
 - [ ] Serialization-ready: `Game` state can be written to and read back from a
   canonical byte form (ad-hoc encoder, no serde) — prototype of the own save
-  format, final format deferred to ADR 0003.
+  format, final format deferred to ADR 0003. The format stores **authored
+  line-special numbers, never runtime-rewritten ones** (compact and
+  replay-stable; room4doom finding).
 
 Acceptance: a fixture level (`one-room.wad`) loads into arenas twice and both
 canonical serializations are byte-identical; fixed-point and table tests pass;
-`doom-core` depends only on `doom-wad` and std.
+`doom-core` depends only on `doom-wad` and std. When M3's movers exist: a
+state captured mid-action (an in-flight sector mover), restored into a fresh
+`Game` and ticked forward, converges byte-identically with the uninterrupted
+run (mid-action round-trip; room4doom finding).
 
 ### M3 — Simulation: thinkers, interaction, specials, game loop
 
@@ -277,6 +303,15 @@ then the ticker.
 - [ ] `p_user` port: player movement incl. friction; `p_pspr` weapon
   animation and firing on the player's own thinker.
 - [ ] `p_enemy` port: AI movement, targeting, attacks, missile spawning.
+  **Engine-wide stale-handle rule** (Doom2Rust finding): any mobj reference
+  (`target`, `tracer`, `soundtarget`, `attacker`) whose handle generation no
+  longer matches reads as `None`; behaviour per use site is decided, not
+  defaulted — vanilla reads freed memory here, so this is a recorded
+  deviation. Golden fixtures: dead player's view with a removed attacker;
+  using a door line while a plat/ceiling/floor mover already runs on its
+  sector (`EV_VerticalDoor` re-trigger; outcome pinned in `SPECIALS.md`).
+  Every deliberate difference from Chocolate DOOM is recorded in a crate
+  `DEVIATIONS.md` (what/why/what was given up) next to `SPECIALS.md`.
 - [ ] `p_inter` port: damage, item pickup, ammo/weapons/keys tables;
   balance constants as named constants, not magic numbers.
 - [ ] Specials and sector effects (checklist for ADR open question 3):
@@ -321,6 +356,14 @@ golden snapshot; two identical replays produce byte-identical state;
 - [ ] Frame tests: fixed viewpoint + fixed tick per fixture map → rendered
   frame compared byte-for-byte against a committed reference (`raw 320×200`
   files; regenerate only via the bless flag, review in the same commit).
+- [ ] **Out-of-range index audit** (Doom2Rust finding): audit every table
+  index the renderer computes against clipped geometry (`finetangent`,
+  `xtoviewangle`, colormap/sprite scale lookups); where vanilla reads out of
+  bounds (undefined behaviour), clamp or reject with an error and record the
+  decision in `DEVIATIONS.md`. Add a fixture with a deliberately clipped seg
+  edge and a golden frame for it. The same policy covers out-of-range
+  *values* flowing through formats (e.g. intermission map numbers beyond the
+  episode's map count).
 
 Acceptance: golden frames pass for all fixture maps; a synthetic wide-open
 map exceeding original visplane limits renders correctly; `doom-render`
@@ -335,7 +378,9 @@ depends only on `doom-core` and std.
 - [ ] `m_menu` port: full menu stack driven by `Event`s only.
 - [ ] `am_map` port: automap rendering into the framebuffer.
 - [ ] `wi_stuff` port: intermission screen.
-- [ ] `f_finale` + `f_wipe` ports: finale screens and wipe transition.
+- [ ] `f_finale` + `f_wipe` ports: finale screens and wipe transition,
+  including the DOOM II cast call and the bunny screen (explicitly
+  itemized after the room4doom gap review).
 - [ ] Frame tests per screen: fixture state + screen → golden frame.
 
 Acceptance: menu navigation works purely on scripted `Event`s in tests;
@@ -355,6 +400,13 @@ golden frames for status bar, automap, intermission and finale pass.
 - [ ] Manual development validation with the shareware `DOOM1.WAD`
   (workspace-local, never committed): E1M1 loads, ticks, renders plausible
   frames — a documented smoke-test recipe in the crate README, not a CI test.
+  Where the IWAD is present, the manual recipe becomes a repeatable
+  IWAD-gated regression run wired into `scripts/check.sh` that **passes
+  vacuously with a note when the WAD is absent** (Doom2Rust pattern).
+- [ ] Test-profile speed: long replays must not require release builds by
+  accident — set `opt-level` on the `[profile.test]`/dev profile if golden
+  tick runs are slow (Doom2Rust warning: debug builds far too slow for
+  200 000-tick replays).
 - [ ] `crates/doom-headless/README.md` with runnable examples.
 
 Acceptance: every fixture WAD runs end-to-end headless; demo record→playback
@@ -378,12 +430,25 @@ standing preference of avoiding the crates.io registry.
 - [ ] Spike: verify the `sdl3` crate (MIT) works on Linux through its safe
   interface only; write ADR 0002 with crate list and licence audit.
 - [ ] `doom-platform`: `Platform` trait per ADR decision 7, `Event` enum
-  finalisation, configuration file model (defaults in ADR 0004).
+  finalisation, configuration file model (defaults in ADR 0004) with
+  **typed accessor bindings per variable** (Doom2Rust finding: untyped
+  config bindings produced a real corruption bug) and persistent user
+  configuration written on exit, read on start (room4doom finding).
 - [ ] `doom-platform-sdl`: window, present (indexed→RGBA + nearest-neighbour
   scale), input translation, audio sink — the only crate allowed to touch
   SDL.
 - [ ] `s_sound.c` device side: mixer consuming `SoundCommand`s; MIDI playback
-  through a GPL-2-compatible synthesizer chosen by the spike.
+  through a GPL-2-compatible synthesizer chosen by the spike. Specify the
+  whole audio path now (Doom2Rust findings): the MUS lump sequencer and the
+  `GENMIDI` instrument-lump parsing live in doom-core (MUS→MIDI conversion
+  via the `mus2mid` port only if the chosen synth needs it — room4doom
+  finding); the SFX mixer spec (rate conversion, pan/volume formulas,
+  per-channel semantics matched to `i_sdlsound.c`, lazy lump loading, a
+  missing `ds*` lump is silent, not fatal); the decision between MIDI-file
+  music and MUS-direct synthesis (both occur in PWADs).
+- [ ] Aspect-ratio-correct integer scaling for window presentation, ported
+  from Chocolate's `i_scale.c` (nearest-neighbour alone letterboxes
+  incorrectly on non-4:3 windows; Doom2Rust finding).
 - [ ] `doom` binary becomes a real windowed game (still `forbid(unsafe)`);
   headless remains the test path.
 - [ ] Licence audit in CI: every new dependency must be GPL-2 compatible.
@@ -420,6 +485,8 @@ checked against the Chocolate DOOM reference implementation where possible.
 | Golden frames | doom-render, doom-ui | fixed viewpoint/tick/state → raw 320×200 byte comparison against committed references |
 | Relaxed limits | doom-render | synthetic wide fixture exceeding original visplane/drawseg limits |
 | Demo determinism | doom-headless | record→playback byte-identical round-trip |
+| Long-run regression | doom-core, doom-render | headless replay of many thousands of ticks; per-tick FNV-1a state hash and frame hash compared against a committed text golden file (bless flag as above); passes vacuously with a note when no IWAD is available (Doom2Rust pattern) |
+| Real-map cross-check | doom-wad | once the local IWAD exists: parsed E1M1 counts and sampled values compared against published reference data (recipe in the crate README; WAD never committed; room4doom pattern) |
 
 Quality gates, all enforced by `scripts/check.sh` and CI:
 
@@ -430,6 +497,10 @@ Quality gates, all enforced by `scripts/check.sh` and CI:
 - no floating point in `doom-core` and `doom-render` (review rule; grep check
   in `scripts/check.sh`)
 - licence scan of declared dependencies (no-op until M7, then enforced)
+- a **named CI determinism workflow** (room4doom pattern): replays every
+  committed demo/`TickCommand` fixture and fails the workflow (not just a
+  test) on any byte mismatch, so replay regressions are a loud, distinct
+  signal
 
 Blessing rules: golden snapshots and frame references regenerate only through
 the explicit bless flag, and the regeneration commit must contain the reason
@@ -482,7 +553,24 @@ New, raised by this plan:
 - **DeHackEd lumps.** Older custom WADs commonly ship a `DEHACKED` lump;
   Chocolate DOOM ports `deh_*.c` for this. Vanilla-format support implies
   at least the lump-driven subset. Decide before M3 ends whether the
-  `deh_*` port is in or out of v1 scope.
+  `deh_*` port is in or out of v1 scope. (Evidence from the Doom2Rust
+  comparison: doomgeneric ships only stub `deh_*` headers and survived —
+  a vanilla v1 without DeHackEd is a coherent scope.)
+- **Extended node and Boom binary lumps.** Modern PWADs frequently ship
+  XNOD/ZNOD nodes and `SWITCHES`/`ANIMATED` lumps (both comparison reports
+  flag this). Decide whether v1 (a) errors clearly naming the unsupported
+  node format (minimum), or (b) adds XNOD plus the two Boom binary lumps as
+  a small follow-on milestone. Vanilla `NODES` alone will reject a
+  meaningful share of community WADs. Our blockmap parser already reads
+  offsets unsigned, so the >64 KiB blockmap case is handled.
+- **Guidance-only projects reviewed 2026-12-16/17** (same rule as ADR
+  decision 15: read for guidance, never copy code): `room4doom`
+  (flukejones — MIT licence claimed over a DOOM-source transliteration;
+  provenance unverifiable, so treat upstream as GPL-2 derivative and do not
+  copy) and `Doom2Rust` (voelklmichael — GPL-2 stated over a c2rust
+  transpile of doomgeneric; C-shaped structure and an `unsafe` X11 crate;
+  do not copy). Ideas may be taken; the behavioural porting source remains
+  Chocolate DOOM only.
 - **Chocolate DOOM revision pin.** The reference tree is `master` at
   `a2dfd51` (3.1.1, vendored 2026-12-16). Confirm this pin is acceptable as
   the sole porting source, or whether a tagged release should be re-vendored
@@ -531,3 +619,17 @@ New, raised by this plan:
   recorded: avoid third-party crates wherever possible; M7's spike must
   evaluate a stdlib-only platform backend first. Sandbox egress findings
   recorded: allowlist needs machine recreation; git dependencies work.
+- 2026-12-16/17 — M2 cycles 15–20: `Fixed` ops ported from `m_fixed.c`
+  (C-exact, reference values compiled from the original formulas), wrapping
+  `Angle` newtype, trig tables ported verbatim, vanilla RNG, `Arena`/`Handle`,
+  `Event`/`TickCommand`, and `InputState` porting `G_BuildTiccmd` with the
+  original movement tables. Design doc updated with findings from two design
+  reviews of other Rust DOOM ports (room4doom, Doom2Rust — guidance only, no
+  code copied): thinker iteration-order determinism contract, mid-action
+  save round-trip acceptance, authored-specials save rule, stale-handle =
+  `None` policy with a `DEVIATIONS.md` ledger, renderer out-of-range index
+  audit with a clipped-seg fixture, long-run hash-based golden regression
+  and a named CI determinism workflow, real-map cross-check, IWAD-gated
+  CI-safe regression run, MUS/`GENMIDI` and SFX-mixer specification,
+  aspect-correct scaling, typed config bindings, and a new open question on
+  XNOD/ZNOD nodes and `SWITCHES`/`ANIMATED` lumps.
