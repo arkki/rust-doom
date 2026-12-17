@@ -183,7 +183,7 @@ fn scale_at(seg: &DrawSeg, x: i32) -> Fixed {
 /// Texture u for column `x`, running along the wall from the seg start.
 fn texture_column_u(seg: &DrawSeg, x: i32, texture_width: i16) -> u16 {
     let units = (x - seg.x1).abs() as i64;
-    ((units % texture_width.max(1) as i64) as u16)
+    (units % texture_width.max(1) as i64) as u16
 }
 
 /// Loaded texture data for the renderer (composite columns from patches).
@@ -195,11 +195,18 @@ pub struct Textures {
     columns: Vec<Vec<Vec<u8>>>,
 }
 
+/// Texture loading failures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextureError {
+    MissingLump,
+    ParseFailed,
+}
+
 impl Textures {
     /// Composites textures from a WAD set: `TEXTURE1` + `PNAMES` + patches.
-    pub fn from_set(set: &WadSet) -> Result<Textures, ()> {
-        let patch_names = self::parse_pnames(set)?;
-        let texture_defs = self::parse_textures(set)?;
+    pub fn from_set(set: &WadSet) -> Result<Textures, TextureError> {
+        let patch_names = self::parse_pnames(set).map_err(|_| TextureError::ParseFailed)?;
+        let texture_defs = self::parse_textures(set).map_err(|_| TextureError::ParseFailed)?;
         let mut names = Vec::new();
         let mut widths = Vec::new();
         let mut heights = Vec::new();
@@ -267,12 +274,16 @@ impl Textures {
     }
 }
 
-fn parse_pnames(set: &WadSet) -> Result<Vec<[u8; 8]>, ()> {
-    let data = set.lump_data("PNAMES").map_err(|_| ())?;
-    doom_core::doom_wad::map::parse_pnames(data).map_err(|_| ())
+fn parse_pnames(set: &WadSet) -> Result<Vec<[u8; 8]>, TextureError> {
+    let data = set
+        .lump_data("PNAMES")
+        .map_err(|_| TextureError::MissingLump)?;
+    doom_core::doom_wad::map::parse_pnames(data).map_err(|_| TextureError::ParseFailed)
 }
 
-fn parse_textures(set: &WadSet) -> Result<Vec<doom_core::doom_wad::map::TextureDef>, ()> {
-    let data = set.lump_data("TEXTURE1").map_err(|_| ())?;
-    doom_core::doom_wad::map::parse_textures(data).map_err(|_| ())
+fn parse_textures(set: &WadSet) -> Result<Vec<doom_core::doom_wad::map::TextureDef>, TextureError> {
+    let data = set
+        .lump_data("TEXTURE1")
+        .map_err(|_| TextureError::MissingLump)?;
+    doom_core::doom_wad::map::parse_textures(data).map_err(|_| TextureError::ParseFailed)
 }
