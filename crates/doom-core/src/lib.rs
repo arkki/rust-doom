@@ -16,5 +16,6 @@ pub mod game;
 pub mod input;
 pub mod keys;
 pub mod level;
+pub mod mobj;
 pub mod rng;
 pub mod tables;

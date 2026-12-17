@@ -7,10 +7,27 @@
 //! (ADR 0003): static level data is rebuilt from the WAD, only mutable
 //! state is serialised.
 
+use doom_core::fixed::Fixed;
 use doom_core::game::Game;
 use doom_core::input::TickCommand;
 use doom_core::level::LevelError;
+use doom_core::mobj::{MFlags, MobjSpawn};
+use doom_core::tables::Angle;
 use doom_wad::{WadArchive, WadSet};
+
+fn spawn_imp(game: &mut Game, x: i32, y: i32) -> doom_core::arena::Handle<doom_core::mobj::Mobj> {
+    game.spawn_mobj(
+        Fixed(x * 65_536),
+        Fixed(y * 65_536),
+        Angle(0),
+        MobjSpawn {
+            radius: Fixed(20 * 65_536),
+            height: Fixed(56 * 65_536),
+            flags: MFlags(MFlags::SOLID | MFlags::SHOOTABLE),
+            ..MobjSpawn::default()
+        },
+    )
+}
 
 fn one_room() -> WadSet {
     let path = format!(
@@ -102,6 +119,15 @@ fn restore_rejects_bad_data() {
     }
     match game.restore_dynamic(&[b"DMD1".as_slice(), &[99, 0, 0, 0, 0]].concat()) {
         Err(doom_core::game::SaveError::UnsupportedVersion(99)) => {}
+        other => panic!("wrong result: {other:?}"),
+    }
+    // A tampered mobj index stream is corrupt, not truncated.
+    spawn_imp(&mut game, 128, 64);
+    let mut saved = Vec::new();
+    game.save_dynamic(&mut saved);
+    saved[15] = 0xFF; // first mobj entry's index low byte
+    match game.restore_dynamic(&saved) {
+        Err(doom_core::game::SaveError::Corrupt) => {}
         other => panic!("wrong result: {other:?}"),
     }
 }

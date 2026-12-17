@@ -324,6 +324,9 @@ pub struct Level {
     pub ssectors: Vec<SubSector>,
     pub nodes: Vec<Node>,
     pub sectors: Vec<Sector>,
+    /// Sector index of each subsector, port of `subsector_t::sector`
+    /// (resolved from the first seg's linedef side, validated at build).
+    pub ssector_sectors: Vec<u16>,
     pub reject: Vec<u8>,
     pub blockmap: BlockMap,
 }
@@ -513,9 +516,11 @@ pub fn build_level(set: &WadSet, map: &str) -> Result<Level, LevelError> {
         });
     }
 
-    // Subsectors must jointly cover every seg exactly.
+    // Subsectors must jointly cover every seg exactly, and each carries
+    // its sector from the first seg's linedef side (`subsector_t::sector`).
     let mut covered = vec![false; built_segs.len()];
     let mut total = 0usize;
+    let mut ssector_sectors = Vec::with_capacity(ssectors.len());
     for (i, ss) in ssectors.iter().enumerate() {
         let first = ss.first_seg as usize;
         let count = ss.seg_count as usize;
@@ -530,6 +535,13 @@ pub fn build_level(set: &WadSet, map: &str) -> Result<Level, LevelError> {
             *seg = true;
         }
         total += count;
+        let seg = &built_segs[first];
+        let line = &lines[seg.linedef as usize];
+        ssector_sectors.push(if seg.side == 0 {
+            line.front_sector
+        } else {
+            line.back_sector.unwrap_or(line.front_sector)
+        });
     }
     let marked = covered.iter().filter(|c| **c).count();
     if total != built_segs.len() || marked != built_segs.len() {
@@ -606,6 +618,7 @@ pub fn build_level(set: &WadSet, map: &str) -> Result<Level, LevelError> {
             .collect(),
         nodes: built_nodes,
         sectors: built_sectors,
+        ssector_sectors,
         reject,
         blockmap,
     })

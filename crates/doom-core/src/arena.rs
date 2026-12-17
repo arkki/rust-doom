@@ -7,6 +7,7 @@
 //! stale handle never resolves — the whole class of dangling-pointer bugs
 //! disappears, and savegames become serialising plain data.
 
+use std::fmt;
 use std::marker::PhantomData;
 
 /// A typed reference into an `Arena<T>`: slot index plus generation.
@@ -31,6 +32,7 @@ impl<T> Handle<T> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Slot<T> {
     /// Occupied by a value stored at this generation.
     Live { generation: u32, value: T },
@@ -77,8 +79,18 @@ impl<T> Arena<T> {
     }
 
     /// Stores a value and returns a handle to it.
+    ///
+    /// Free slots are handed out in ascending index order so that a saved
+    /// arena restores to byte-identical behaviour.
     pub fn insert(&mut self, value: T) -> Handle<T> {
-        if let Some(index) = self.free.pop() {
+        if let Some(pos) = self
+            .free
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, index)| **index)
+            .map(|(pos, _)| pos)
+        {
+            let index = self.free.remove(pos);
             let generation = self.slots[index as usize].generation();
             self.slots[index as usize] = Slot::Live { generation, value };
             self.make_handle(index, generation)
@@ -154,4 +166,74 @@ impl<T> Arena<T> {
                 Slot::Free { .. } => None,
             })
     }
+
+    /// Restores one slot from serialised state, in ascending slot order.
+    ///
+    /// `value` is `Some` for a live slot, `None` for a free one; the free
+    /// list derives automatically (ascending), matching the insertion
+    /// discipline.
+    pub fn restore_slot(&mut self, index: usize, generation: u32, value: Option<T>) {
+        while self.slots.len() <= index {
+            self.slots.push(Slot::Free { generation: 0 });
+        }
+        match value {
+            Some(value) => {
+                self.slots[index] = Slot::Live { generation, value };
+            }
+            None => {
+                self.slots[index] = Slot::Free { generation };
+                self.free.push(index as u32);
+                self.free.sort_unstable();
+            }
+        }
+    }
+
+    /// Number of slots, live or free.
+    pub fn slots_len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// The generation of a slot (live or free), for serialisation.
+    pub fn slot_generation(&self, index: usize) -> u32 {
+        self.slots[index].generation()
+    }
+
+    /// A live slot's value, for serialisation.
+    pub fn slot_value(&self, index: usize) -> Option<&T> {
+        match &self.slots[index] {
+            Slot::Live { value, .. } => Some(value),
+            Slot::Free { .. } => None,
+        }
+    }
+
+    /// Whether a slot is live.
+    pub fn slot_is_live(&self, index: usize) -> bool {
+        matches!(self.slots[index], Slot::Live { .. })
+    }
 }
+
+impl<T: fmt::Debug> fmt::Debug for Arena<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Arena")
+            .field("len", &self.len())
+            .field("slots", &self.slots.len())
+            .finish()
+    }
+}
+
+impl<T: Clone> Clone for Arena<T> {
+    fn clone(&self) -> Self {
+        Arena {
+            slots: self.slots.clone(),
+            free: self.free.clone(),
+        }
+    }
+}
+
+impl<T: PartialEq> PartialEq for Arena<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.slots == other.slots
+    }
+}
+
+impl<T: Eq> Eq for Arena<T> {}
