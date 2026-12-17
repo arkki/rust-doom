@@ -93,4 +93,17 @@ pub struct Mobj {
     pub mom_z: crate::fixed::Fixed,
     /// Subsector index resolved at spawn/last move (`R_PointInSubsector`).
     pub subsector: u16,
+    /// Sector of the subsector (`subsector_t::sector`), set by
+    /// `P_SetThingPosition`.
+    pub sector: u16,
+    /// Sector thing-list links, port of `snext/sprev` (unless
+    /// `MF_NOSECTOR`).
+    pub snext: Option<crate::arena::Handle<Mobj>>,
+    pub sprev: Option<crate::arena::Handle<Mobj>>,
+    /// Flattened blockmap index of the centre block, port of the thing's
+    /// blockmap link (unless `MF_NOBLOCKMAP`).
+    pub block: Option<u32>,
+    /// Block thing-list links, port of `bnext/bprev`.
+    pub bnext: Option<crate::arena::Handle<Mobj>>,
+    pub bprev: Option<crate::arena::Handle<Mobj>>,
 }

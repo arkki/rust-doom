@@ -9,6 +9,7 @@ use doom_core::fixed::{FRACUNIT, Fixed};
 use doom_core::game::{Game, SaveError};
 use doom_core::input::TickCommand;
 use doom_core::mobj::{MFlags, MobjSpawn};
+use doom_core::tables::Angle;
 use doom_wad::{WadArchive, WadSet};
 
 fn one_room() -> WadSet {
@@ -157,4 +158,76 @@ fn restore_rejects_incompatible_mobj_payloads() {
         restored.restore_dynamic(&saved),
         Err(SaveError::Truncated)
     ));
+}
+
+// ------------------------------------------------- thing position linking
+
+#[test]
+fn spawned_mobjs_join_their_sector_thing_list() {
+    let set = one_room();
+    let mut game = Game::load_level(&set, "MAP01").unwrap();
+    let a = spawn_imp(&mut game, 64, 64);
+    let b = spawn_imp(&mut game, 192, 32);
+    // Both are in sector 0 (the fixture room is one sector).
+    let list: Vec<_> = game.sector_things(0).collect();
+    assert!(list.contains(&a) && list.contains(&b));
+    // MF_NOSECTOR mobjs stay out of every sector list.
+    let ghost = game.spawn_mobj(
+        Fixed(64 * 65_536),
+        Fixed(96 * 65_536),
+        Angle(0),
+        MobjSpawn {
+            radius: Fixed(16 * 65_536),
+            height: Fixed(56 * 65_536),
+            flags: MFlags(MFlags::SOLID | MFlags::NOSECTOR),
+            ..MobjSpawn::default()
+        },
+    );
+    assert!(!game.sector_things(0).any(|h| h == ghost));
+    // Removal unlinks: P_UnsetThingPosition runs before the mobj goes.
+    game.remove_mobj(b);
+    assert!(!game.sector_things(0).any(|h| h == b));
+    assert!(game.sector_things(0).any(|h| h == a));
+}
+
+#[test]
+fn spawned_mobjs_join_their_blockmap_block() {
+    use doom_core::level::{block_column, block_row};
+    let set = one_room();
+    let mut game = Game::load_level(&set, "MAP01").unwrap();
+    let a = spawn_imp(&mut game, 128, 64);
+    // Centre block: (128 + 128) >> 7 = 2, (64 + 128) >> 7 = 1.
+    let (org_x, org_y) = game.level().blockmap_origin();
+    let column = block_column(Fixed(128 * 65_536), org_x);
+    let row = block_row(Fixed(64 * 65_536), org_y);
+    assert!(game.block_things(column, row).any(|h| h == a));
+    // A different block does not contain it.
+    assert!(!game.block_things(column + 1, row).any(|h| h == a));
+    // MF_NOBLOCKMAP mobjs stay out of every block.
+    let ghost = game.spawn_mobj(
+        Fixed(128 * 65_536),
+        Fixed(64 * 65_536),
+        Angle(0),
+        MobjSpawn {
+            radius: Fixed(16 * 65_536),
+            height: Fixed(56 * 65_536),
+            flags: MFlags(MFlags::SOLID | MFlags::NOBLOCKMAP),
+            ..MobjSpawn::default()
+        },
+    );
+    assert!(!game.block_things(column, row).any(|h| h == ghost));
+}
+
+#[test]
+fn thing_links_survive_a_save_round_trip() {
+    let set = one_room();
+    let mut game = Game::load_level(&set, "MAP01").unwrap();
+    let a = spawn_imp(&mut game, 128, 64);
+    spawn_imp(&mut game, 64, 96);
+    let mut saved = Vec::new();
+    game.save_dynamic(&mut saved);
+    let mut restored = Game::load_level(&set, "MAP01").unwrap();
+    restored.restore_dynamic(&saved).unwrap();
+    // The sector list still reaches the restored mobj.
+    assert!(restored.sector_things(0).any(|h| h == a));
 }

@@ -30,6 +30,15 @@ impl<T> Handle<T> {
     pub fn generation(&self) -> u32 {
         self.generation
     }
+
+    /// Rebuilds a handle from its serialised parts.
+    pub fn from_parts(index: u32, generation: u32) -> Handle<T> {
+        Handle {
+            index,
+            generation,
+            _type: PhantomData,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
