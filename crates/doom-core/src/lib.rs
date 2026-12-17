@@ -10,6 +10,7 @@
 // decision 2). This keeps it visible while the crate bodies are still empty.
 use doom_wad as _;
 
+pub mod arena;
 pub mod fixed;
 pub mod rng;
 pub mod tables;
