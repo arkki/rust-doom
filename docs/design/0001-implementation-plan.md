@@ -325,6 +325,18 @@ then the ticker.
   sector/block links added to `Mobj` next.
 - [ ] `p_map` port: `use_lines`, `check_position`, radius attack, cross-line
   and cross-special triggering, sight (from `p_sight.c`).
+  **Started (cycle 32):** `check_position`/`try_move` ported with the
+  original's ordering (thing checks with `MAXRADIUS` padding, then line
+  checks), `PositionCheck` as the structured replacement for the vanilla
+  globals, opening-driven floor/ceiling updates, step-up/drop-off height
+  rules, and cross-special detection queued as `(linedef, old side)` via
+  `take_pending_line_crosses` (vanilla dispatches immediately; the queue
+  is consumed by the specials cycle). The test for the closed door
+  verified blocking-by-ceiling, and the cross test pinned the straddle
+  window (a landing must still overlap the line with the side flipped).
+  Deferred with TODOs: skullfly/missile contact damage and
+  `P_TouchSpecialThing` (interaction cycle), `P_CrossSpecialLine`
+  dispatch (specials cycle).
 - [ ] `p_mobj` port: mobj states/frames (`info.c` tables as static data),
   spawn/remove against `Arena<Mobj>`, radius/flags.
   **Started (cycle 30):** `Mobj` and `MobjSpawn` with the verbatim `MF_*`
@@ -774,3 +786,12 @@ New, raised by this plan:
   restored game is byte-identical. The fuzz-style serialization test
   caught a payload-size mismatch (12 u32 + u16 = 50 bytes, not 58) before
   commit.
+- 2026-12-17 — cycles 31–32: `P_SetThingPosition`/`P_UnsetThingPosition`
+  (sector thing lists + centre-block thing lists, link-preserving saves
+  with recomputed heads), then `P_CheckPosition`/`P_TryMove` with the
+  original ordering and height rules, opening-driven limits, and queued
+  line-cross specials. Three test-side misconceptions were corrected
+  against the original's behaviour: long moves legitimately tunnel past
+  lines (destination-block checks only), solid blocking is measured
+  centre-to-centre, and a cross fires only when a landing still straddles
+  the line with the side flipped.
