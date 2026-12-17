@@ -670,6 +670,35 @@ pub fn block_row(y: Fixed, origin_y: Fixed) -> u16 {
     ((y.0 - origin_y.0) >> MAPBLOCK_SHIFT) as u16
 }
 
+/// Port of `R_PointInSubsector`: walks the BSP tree from the root (the
+/// last node) to a subsector index. Zero nodes resolves to subsector 0,
+/// matching the single-subsector shortcut.
+pub fn point_in_subsector(level: &Level, x: Fixed, y: Fixed) -> u16 {
+    if level.nodes.is_empty() {
+        return 0;
+    }
+    let mut node_index = level.nodes.len() - 1;
+    loop {
+        let node = &level.nodes[node_index];
+        let line = DivLine {
+            x: node.x,
+            y: node.y,
+            dx: node.delta_x,
+            dy: node.delta_y,
+        };
+        let side = point_on_divline_side(x, y, &line) as usize;
+        let child = if side == 0 {
+            node.right_child
+        } else {
+            node.left_child
+        };
+        if child & 0x8000 != 0 {
+            return child & 0x7FFF;
+        }
+        node_index = child as usize;
+    }
+}
+
 /// Per-pass dedup for blockmap line lists: the port of the original's
 /// `validcount` global, owned by the caller so the borrow checker keeps the
 /// discipline.

@@ -302,6 +302,54 @@ fn xnod_and_znod_nodes_are_detected_and_named() {
     }
 }
 
+// --------------------------------------------------- point in subsector
+
+#[test]
+fn point_in_subsector_walks_the_bsp_tree() {
+    use doom_core::level::point_in_subsector;
+    let set = load_fixture("one-room.wad");
+    let level = build_level(&set, "MAP01").expect("builds");
+    // Two subsectors split at x=128 (west/left is index 0).
+    assert_eq!(
+        point_in_subsector(&level, Fixed(64 * FRACUNIT), Fixed(64 * FRACUNIT)),
+        0
+    );
+    assert_eq!(
+        point_in_subsector(&level, Fixed(192 * FRACUNIT), Fixed(64 * FRACUNIT)),
+        1
+    );
+    // Far outside: the degenerate vertical branch sends x > node.x to the
+    // right side, deterministically.
+    assert_eq!(
+        point_in_subsector(&level, Fixed(400 * FRACUNIT), Fixed(64 * FRACUNIT)),
+        1
+    );
+    // Level start point exactly on the partition line: x <= node.x ->
+    // west subsector (the <= matters, verified against the original).
+    assert_eq!(
+        point_in_subsector(&level, Fixed(128 * FRACUNIT), Fixed(64 * FRACUNIT)),
+        0
+    );
+}
+
+#[test]
+fn point_in_subsector_with_a_single_node_map() {
+    use doom_core::level::point_in_subsector;
+    // The lift fixture has one root node whose children both point at
+    // subsector 0; any point resolves there.
+    let set = load_fixture("lift.wad");
+    let level = build_level(&set, "MAP01").expect("builds");
+    assert_eq!(level.ssectors.len(), 2);
+    assert_eq!(
+        point_in_subsector(&level, Fixed(48 * FRACUNIT), Fixed(64 * FRACUNIT)),
+        0
+    );
+    assert_eq!(
+        point_in_subsector(&level, Fixed(200 * FRACUNIT), Fixed(64 * FRACUNIT)),
+        1
+    );
+}
+
 use doom_wad::WadWriter;
 
 // ------------------------------------------------------ point to angle
