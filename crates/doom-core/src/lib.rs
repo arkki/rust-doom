@@ -9,3 +9,5 @@
 // The architecture dependency graph is declared in Cargo.toml (ADR 0001,
 // decision 2). This keeps it visible while the crate bodies are still empty.
 use doom_wad as _;
+
+pub mod fixed;
