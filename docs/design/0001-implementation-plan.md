@@ -315,6 +315,13 @@ then the ticker.
 
 - [ ] `p_maputl` port: `PointInSubsector`, blockmap iteration, mobj movement
   helpers, line/side lookup utilities.
+  **In progress (cycles 26–27):** lines now carry the computed geometry of
+  `P_LoadLineDefs` (dx/dy, slope type, bbox, front/back sectors); ported and
+  C-reference-tested: `point_on_line_side`, `point_on_divline_side`,
+  `line_opening` (with the defined-values-for-single-sided deviation),
+  `intercept_vector`, `box_on_line_side`. Remaining: blockmap/thing block
+  iteration, `P_PointToAngle` (table math), position set/unset against
+  sectors and blocks.
 - [ ] `p_map` port: `use_lines`, `check_position`, radius attack, cross-line
   and cross-special triggering, sight (from `p_sight.c`).
 - [ ] `p_mobj` port: mobj states/frames (`info.c` tables as static data),
@@ -733,3 +740,12 @@ New, raised by this plan:
   RNG indices). The fixture generator's REJECT formula had an operator
   precedence bug (`n * n.div_ceil(8)`), caught by the door fixture and
   fixed; fixtures regenerated.
+- 2026-12-17 — **M3 started.** Cycles 26–27: `Level::Line` now carries the
+  computed geometry of `P_LoadLineDefs` (dx/dy, `SlopeType`, bbox,
+  front/back sectors), and the first `p_maputl.c` primitives are ported
+  and tested against the compiled original where values could be pinned:
+  `point_on_line_side`, `point_on_divline_side` (including the overflow
+  sign-check branch), `line_opening` (single-sided lines get defined
+  values instead of stale globals — first `DEVIATIONS.md` entry, ledger
+  file starts with M3's `Thinker` work), `intercept_vector`,
+  `box_on_line_side`.
