@@ -187,7 +187,10 @@ pub fn parse_pnames(data: &[u8]) -> Result<Vec<[u8; 8]>, WadError> {
         });
     }
     let count = u32::from_le_bytes(data[0..4].try_into().expect("4 bytes")) as usize;
-    let mut names = Vec::with_capacity(count);
+    // The claimed count is untrusted: never pre-allocate more than the
+    // data could possibly hold; over-claims fail with UnexpectedEof below.
+    let feasible = (data.len() - 4) / 8;
+    let mut names = Vec::with_capacity(count.min(feasible));
     let mut r = LeReader::new(&data[4..]);
     for _ in 0..count {
         names.push(texture_name(&mut r)?);
@@ -235,7 +238,11 @@ pub fn parse_textures(data: &[u8]) -> Result<Vec<TextureDef>, WadError> {
         let height = r.read_i16()?;
         let _unused = r.read_i16()?; // columndirectory, obsolete
         let patch_count = r.read_i16()? as usize;
-        let mut patches = Vec::with_capacity(patch_count);
+        // Untrusted negative or oversized counts must not pre-allocate
+        // huge buffers; bound by the bytes actually remaining in the
+        // record stream (10 bytes per patch), then let the reader fail.
+        let feasible = r.remaining() / 10;
+        let mut patches = Vec::with_capacity(patch_count.min(feasible));
         for _ in 0..patch_count {
             patches.push(TexturePatch {
                 origin_x: r.read_i16()?,
