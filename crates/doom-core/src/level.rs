@@ -167,6 +167,96 @@ pub struct DivLine {
     pub dy: Fixed,
 }
 
+/// The opening through a two-sided line, port of the `P_LineOpening`
+/// globals (`opentop`, `openbottom`, `openrange`, `lowfloor`).
+///
+/// Deviation from the original, to be recorded in `DEVIATIONS.md`: the
+/// original leaves the globals stale for single-sided lines; here every
+/// field is defined for every line (single-sided lines are closed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opening {
+    pub open_top: Fixed,
+    pub open_bottom: Fixed,
+    pub open_range: Fixed,
+    pub low_floor: Fixed,
+}
+
+/// Port of `P_LineOpening`: how much room a mobj has to pass this line.
+pub fn line_opening(level: &Level, linedef: u16) -> Opening {
+    let line = &level.lines[linedef as usize];
+    let front = &level.sectors[line.front_sector as usize];
+    let Some(back_index) = line.back_sector else {
+        // Single-sided: closed. Defined values instead of stale globals.
+        return Opening {
+            open_top: front.ceiling_height,
+            open_bottom: front.floor_height,
+            open_range: Fixed(0),
+            low_floor: front.floor_height,
+        };
+    };
+    let back = &level.sectors[back_index as usize];
+    let open_top = front.ceiling_height.min(back.ceiling_height);
+    let (open_bottom, low_floor) = if front.floor_height > back.floor_height {
+        (front.floor_height, back.floor_height)
+    } else {
+        (back.floor_height, front.floor_height)
+    };
+    Opening {
+        open_top,
+        open_bottom,
+        open_range: open_top - open_bottom,
+        low_floor,
+    }
+}
+
+/// Port of `P_InterceptVector`: where `v2` crosses `v1`, as a fraction of
+/// `v2`'s length (0 when parallel).
+pub fn intercept_vector(v2: &DivLine, v1: &DivLine) -> Fixed {
+    let den = (v1.dy >> 8) * v2.dx - (v1.dx >> 8) * v2.dy;
+    if den.0 == 0 {
+        return Fixed(0);
+    }
+    let num = ((v1.x - v2.x) >> 8) * v1.dy + (v2.y - v1.y) * v1.dx;
+    num / den
+}
+
+/// Port of `P_BoxOnLineSide`: -1 when the box straddles the line,
+/// otherwise the side (0 front, 1 back).
+pub fn box_on_line_side(tmbox: &[Fixed; 4], line: &Line) -> i32 {
+    let mut p1: i32;
+    let mut p2: i32;
+    match line.slope_type {
+        SlopeType::Horizontal => {
+            p1 = (tmbox[BOX_TOP].0 > line.v1_pos.1.0) as i32;
+            p2 = (tmbox[BOX_BOTTOM].0 > line.v1_pos.1.0) as i32;
+            if line.dx.0 < 0 {
+                p1 ^= 1;
+                p2 ^= 1;
+            }
+        }
+        SlopeType::Vertical => {
+            p1 = (tmbox[BOX_RIGHT].0 < line.v1_pos.0.0) as i32;
+            p2 = (tmbox[BOX_LEFT].0 < line.v1_pos.0.0) as i32;
+            if line.dy.0 < 0 {
+                p1 ^= 1;
+                p2 ^= 1;
+            }
+        }
+        SlopeType::Positive => {
+            p1 = point_on_line_side(tmbox[BOX_LEFT], tmbox[BOX_TOP], line) as i32;
+            p2 = point_on_line_side(tmbox[BOX_RIGHT], tmbox[BOX_BOTTOM], line) as i32;
+        }
+        SlopeType::Negative => {
+            p1 = point_on_line_side(tmbox[BOX_RIGHT], tmbox[BOX_TOP], line) as i32;
+            p2 = point_on_line_side(tmbox[BOX_LEFT], tmbox[BOX_BOTTOM], line) as i32;
+        }
+    }
+    if p1 == p2 {
+        return p1;
+    }
+    -1
+}
+
 /// One sidedef; offsets are `Fixed` per `p_setup.c`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Side {

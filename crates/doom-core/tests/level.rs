@@ -8,7 +8,10 @@
 //! never a panic (including XNOD/ZNOD nodes, which are detected and named).
 
 use doom_core::fixed::{FRACUNIT, Fixed};
-use doom_core::level::{LevelError, build_level};
+use doom_core::level::{
+    BOX_LEFT, BOX_RIGHT, DivLine, LevelError, Line, SlopeType, box_on_line_side, build_level,
+    intercept_vector, line_opening, point_on_divline_side, point_on_line_side,
+};
 use doom_wad::{WadArchive, WadSet};
 
 fn load_fixture(name: &str) -> WadSet {
@@ -37,7 +40,6 @@ fn builds_one_room_with_converted_coordinates() {
 fn lines_carry_computed_geometry_from_p_setup() {
     // P_LoadLineDefs computes dx/dy, the slope type, the bounding box and
     // the front/back sectors from the vertexes and sidedefs.
-    use doom_core::level::SlopeType;
     let set = load_fixture("one-room.wad");
     let level = build_level(&set, "MAP01").expect("builds");
     // Line 0: the west wall (0,0)->(0,128): dx == 0, vertical, front (right
@@ -67,9 +69,6 @@ fn lines_carry_computed_geometry_from_p_setup() {
 
 #[test]
 fn point_on_line_side_matches_the_original() {
-    use doom_core::fixed::Fixed;
-    use doom_core::level::SlopeType;
-    use doom_core::level::{Line, point_on_line_side};
     // Vertical line at x=100 running north: dx == 0, dy > 0.
     let north_wall = Line {
         v1: 0,
@@ -135,8 +134,6 @@ fn point_on_line_side_matches_the_original() {
 
 #[test]
 fn point_on_divline_side_handles_degenerate_lines() {
-    use doom_core::fixed::Fixed;
-    use doom_core::level::{DivLine, point_on_divline_side};
     let mut dl = DivLine {
         x: Fixed(100 * FRACUNIT),
         y: Fixed(0),
@@ -306,3 +303,103 @@ fn xnod_and_znod_nodes_are_detected_and_named() {
 }
 
 use doom_wad::WadWriter;
+
+// ------------------------------------------------------------ line opening
+
+#[test]
+fn line_opening_of_a_two_sided_line_spans_both_sectors() {
+    let set = load_fixture("one-room.wad");
+    let level = build_level(&set, "MAP01").expect("builds");
+    // The partition line: front and back sectors are both the room
+    // (floor 0, ceiling 128).
+    let opening = line_opening(&level, 4);
+    assert_eq!(opening.open_top, Fixed(128 * FRACUNIT));
+    assert_eq!(opening.open_bottom, Fixed(0));
+    assert_eq!(opening.open_range, Fixed(128 * FRACUNIT));
+    assert_eq!(opening.low_floor, Fixed(0));
+}
+
+#[test]
+fn line_opening_of_a_single_sided_line_is_closed() {
+    let set = load_fixture("one-room.wad");
+    let level = build_level(&set, "MAP01").expect("builds");
+    // The west wall has no back sector: nothing can pass.
+    let opening = line_opening(&level, 0);
+    assert_eq!(opening.open_range, Fixed(0));
+    // Unlike the original's stale globals, the other fields are defined:
+    // open_top/open_bottom come from the front sector.
+    assert_eq!(opening.open_top, Fixed(128 * FRACUNIT));
+    assert_eq!(opening.open_bottom, Fixed(0));
+}
+
+#[test]
+fn line_opening_of_a_closed_door_is_zero_range() {
+    let set = load_fixture("door.wad");
+    let level = build_level(&set, "MAP01").expect("builds");
+    // Line 8 is the door trigger: front sector is the closed door
+    // (ceiling 0, floor 0), back is room A (ceiling 128, floor 0).
+    let opening = line_opening(&level, 8);
+    assert_eq!(opening.open_top, Fixed(0));
+    assert_eq!(opening.open_bottom, Fixed(0));
+    assert_eq!(opening.open_range, Fixed(0));
+    assert_eq!(opening.low_floor, Fixed(0));
+}
+
+// -------------------------------------------------------- intercept vector
+
+#[test]
+fn intercept_vector_matches_the_compiled_original() {
+    // Ray from the origin heading east crosses a wall standing at x=100
+    // running north: distance along the ray is 1.0 in fixed units.
+    let ray = DivLine {
+        x: Fixed(0),
+        y: Fixed(0),
+        dx: Fixed(100 * FRACUNIT),
+        dy: Fixed(0),
+    };
+    let wall = DivLine {
+        x: Fixed(100 * FRACUNIT),
+        y: Fixed(0),
+        dx: Fixed(0),
+        dy: Fixed(100 * FRACUNIT),
+    };
+    assert_eq!(intercept_vector(&ray, &wall), Fixed(FRACUNIT));
+    // Parallel lines never cross: the original returns 0.
+    let shifted = DivLine {
+        y: Fixed(100 * FRACUNIT),
+        ..ray
+    };
+    assert_eq!(intercept_vector(&shifted, &ray), Fixed(0));
+    // A 45-degree ray reaches x=100 at t = 1.0 along itself.
+    let diagonal = DivLine {
+        dx: Fixed(100 * FRACUNIT),
+        dy: Fixed(100 * FRACUNIT),
+        ..ray
+    };
+    assert_eq!(intercept_vector(&diagonal, &wall), Fixed(FRACUNIT));
+}
+
+// --------------------------------------------------------- box on line side
+
+#[test]
+fn box_on_line_side_classifies_by_slope_type() {
+    let set = load_fixture("one-room.wad");
+    let level = build_level(&set, "MAP01").expect("builds");
+    // A box entirely west of the partition line (x=128): vertical slope,
+    // so p1 = right < v1.x, p2 = left < v1.x, no flip (dy > 0).
+    let mut box_west = [Fixed(0); 4];
+    box_west[BOX_LEFT] = Fixed(0);
+    box_west[BOX_RIGHT] = Fixed(64 * FRACUNIT);
+    box_west[2] = Fixed(0);
+    box_west[3] = Fixed(64 * FRACUNIT);
+    assert_eq!(box_on_line_side(&box_west, &level.lines[4]), 1);
+    // A box straddling the line straddles sides: -1.
+    let mut box_straddle = box_west;
+    box_straddle[BOX_RIGHT] = Fixed(192 * FRACUNIT);
+    assert_eq!(box_on_line_side(&box_straddle, &level.lines[4]), -1);
+    // Entirely east: p1 = 192 < 128 false, p2 = 128 < 128 false -> both 0.
+    let mut box_east = box_west;
+    box_east[BOX_LEFT] = Fixed(128 * FRACUNIT);
+    box_east[BOX_RIGHT] = Fixed(192 * FRACUNIT);
+    assert_eq!(box_on_line_side(&box_east, &level.lines[4]), 0);
+}
