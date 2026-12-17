@@ -90,3 +90,33 @@ fn many_slots_keep_working() {
     }
     assert_eq!(arena.len(), 10_000);
 }
+
+#[test]
+fn iteration_order_is_deterministic_across_identical_sequences() {
+    // Contract (design doc M2, room4doom finding): tick iteration is stable
+    // index order, and two arenas built from the identical insert/remove
+    // sequence must yield identical visit orders — otherwise replay
+    // determinism breaks.
+    fn run_sequence() -> Vec<(usize, u32)> {
+        let mut arena: Arena<u32> = Arena::new();
+        let a = arena.insert(1);
+        let b = arena.insert(2);
+        let c = arena.insert(3);
+        arena.remove(b);
+        let d = arena.insert(4);
+        arena.remove(a);
+        let e = arena.insert(5);
+        arena.remove(c);
+        let _ = d;
+        let _ = e;
+        arena
+            .iter()
+            .map(|(handle, value)| (handle.index() as usize, *value))
+            .collect()
+    }
+    let first = run_sequence();
+    let second = run_sequence();
+    assert_eq!(first, second);
+    // Stable index order: slot 0 was freed and reused by 5, slot 1 by 4.
+    assert_eq!(first, vec![(0, 5), (1, 4)]);
+}
