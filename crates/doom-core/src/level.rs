@@ -656,6 +656,74 @@ impl Level {
     }
 }
 
+/// MAPBLOCKSHIFT: block = (position - origin) >> (FRACBITS + 7), i.e. one
+/// block is 128 world units.
+pub const MAPBLOCK_SHIFT: u32 = 16 + 7;
+
+/// Block column for a world X, given the blockmap origin (`P_GetBlockX`).
+pub fn block_column(x: Fixed, origin_x: Fixed) -> u16 {
+    ((x.0 - origin_x.0) >> MAPBLOCK_SHIFT) as u16
+}
+
+/// Block row for a world Y.
+pub fn block_row(y: Fixed, origin_y: Fixed) -> u16 {
+    ((y.0 - origin_y.0) >> MAPBLOCK_SHIFT) as u16
+}
+
+/// Per-pass dedup for blockmap line lists: the port of the original's
+/// `validcount` global, owned by the caller so the borrow checker keeps the
+/// discipline.
+pub struct BlockCursor {
+    stamps: Vec<u32>,
+    stamp: u32,
+}
+
+impl BlockCursor {
+    /// One cursor per map; `lines` is the line count.
+    pub fn new(lines: usize) -> BlockCursor {
+        BlockCursor {
+            stamps: vec![0; lines],
+            stamp: 0,
+        }
+    }
+
+    /// Starts a pass: `validcount += 1`.
+    pub fn begin(&mut self) {
+        self.stamp = self.stamp.wrapping_add(1);
+    }
+
+    /// The unique lines recorded for this block, in stored order. Out of
+    /// range blocks iterate empty, like `P_BlockLinesIterator`'s guard.
+    pub fn block_lines<'a>(
+        &'a mut self,
+        level: &'a Level,
+        column: u16,
+        row: u16,
+    ) -> impl Iterator<Item = u16> + 'a {
+        self.begin();
+        let stamp = self.stamp;
+        let in_range = column < level.blockmap.columns && row < level.blockmap.rows;
+        let list: &[u16] = if in_range {
+            level
+                .blockmap
+                .block_lines(column, row)
+                .ok()
+                .flatten()
+                .unwrap_or(&[])
+        } else {
+            &[]
+        };
+        list.iter().filter_map(move |line| {
+            let index = *line as usize;
+            if index >= self.stamps.len() || self.stamps[index] == stamp {
+                return None;
+            }
+            self.stamps[index] = stamp;
+            Some(*line)
+        })
+    }
+}
+
 // Silence unused-import warnings while FRACUNIT is only used by callers
 // via re-export convenience; keep the constant exported from this module.
 #[allow(unused_imports)]

@@ -195,15 +195,15 @@ fn build_map(spec: &MapSpec) -> Vec<(&'static str, Vec<u8>)> {
     let n = sectors.len();
     let reject = vec![0u8; (n * n).div_ceil(8)];
 
-    // BLOCKMAP: 256x256 blocks covering all linedef bounding boxes.
+    // BLOCKMAP: 128x128 blocks covering all linedef bounding boxes.
     let min_x = linedefs.iter().map(|l| l.0.0.min(l.1.0)).min().unwrap_or(0);
     let max_x = linedefs.iter().map(|l| l.0.0.max(l.1.0)).max().unwrap_or(0);
     let min_y = linedefs.iter().map(|l| l.0.1.min(l.1.1)).min().unwrap_or(0);
     let max_y = linedefs.iter().map(|l| l.0.1.max(l.1.1)).max().unwrap_or(0);
-    let origin_x = (min_x / 256) * 256 - 256;
-    let origin_y = (min_y / 256) * 256 - 256;
-    let columns = ((max_x - origin_x) / 256 + 1) as u16;
-    let rows = ((max_y - origin_y) / 256 + 1) as u16;
+    let origin_x = (min_x / 128) * 128 - 128;
+    let origin_y = (min_y / 128) * 128 - 128;
+    let columns = ((max_x - origin_x) / 128 + 1) as u16;
+    let rows = ((max_y - origin_y) / 128 + 1) as u16;
     let mut blockmap = Vec::new();
     blockmap.extend_from_slice(&origin_x.to_le_bytes());
     blockmap.extend_from_slice(&origin_y.to_le_bytes());
@@ -218,9 +218,9 @@ fn build_map(spec: &MapSpec) -> Vec<(&'static str, Vec<u8>)> {
         let y1 = line.0.1.max(line.1.1);
         for row in 0..rows {
             for column in 0..columns {
-                let bx0 = origin_x + column as i16 * 256;
-                let by0 = origin_y + row as i16 * 256;
-                let intersects = x0 < bx0 + 256 && x1 >= bx0 && y0 < by0 + 256 && y1 >= by0;
+                let bx0 = origin_x + column as i16 * 128;
+                let by0 = origin_y + row as i16 * 128;
+                let intersects = x0 < bx0 + 128 && x1 >= bx0 && y0 < by0 + 128 && y1 >= by0;
                 if intersects {
                     let index = row as usize * columns as usize + column as usize;
                     lists[index].push(line_index as u16);

@@ -304,6 +304,95 @@ fn xnod_and_znod_nodes_are_detected_and_named() {
 
 use doom_wad::WadWriter;
 
+// ------------------------------------------------------ point to angle
+
+#[test]
+fn point_to_angle_matches_the_compiled_original() {
+    use doom_core::tables::{Angle, point_to_angle};
+    // Inputs and expected outputs come from the upstream table fed through
+    // a compiled reference of R_PointToAngle / R_PointToAngle2.
+    let cases: [(i32, i32, i32, i32, Angle); 9] = [
+        // origin view -> east: 0
+        (0, 0, 128 * FRACUNIT, 0, Angle(0)),
+        // tiny north offset: ANG90 - 1 - tantoangle[SLOPERANGE]
+        (0, 0, 0, 128, Angle(536_870_911)),
+        // tiny west offset
+        (0, 0, -128, 0, Angle(1_610_612_735)),
+        // tiny south offset
+        (0, 0, 0, -128, Angle(3_758_096_384)),
+        // 45-degree north-east: x == y hits the table end (ANG45 slice)
+        (0, 0, 100 * FRACUNIT, 100 * FRACUNIT, Angle(536_870_911)),
+        // same point twice: 0
+        (5, 5, 5, 5, Angle(0)),
+        // south-east, shallow
+        (0, 0, 50 * FRACUNIT, -100 * FRACUNIT, Angle(3_538_158_880)),
+        // north-west, steep
+        (0, 0, -100 * FRACUNIT, 50 * FRACUNIT, Angle(1_830_550_239)),
+        // far east with a speck of y: x > y, slope 0
+        (0, 0, 300 * FRACUNIT, 1, Angle(0)),
+    ];
+    for (i, (x1, y1, x2, y2, expected)) in cases.iter().enumerate() {
+        let got = point_to_angle(*x1, *y1, *x2, *y2);
+        assert_eq!(got, *expected, "case {i}");
+    }
+}
+
+#[test]
+fn tantoangle_table_has_the_reference_shape() {
+    use doom_core::tables::{Angle, SLOPERANGE, slope_div, tantoangle};
+    assert_eq!(tantoangle().len(), 2049);
+    assert_eq!(tantoangle()[0], Angle(0));
+    assert_eq!(tantoangle()[1], Angle(333_772));
+    // The extraction is 1:1: file line k is table index k-1.
+    assert_eq!(tantoangle()[1022], Angle(316_399_168));
+    assert_eq!(tantoangle()[1023], Angle(316_666_336));
+    assert_eq!(tantoangle()[2047], Angle(536_704_000));
+    assert_eq!(tantoangle()[2048], Angle(536_870_912)); // ANG45: slope 1
+    assert_eq!(SLOPERANGE, 2048);
+    // SlopeDiv: den < 512 clamps to SLOPERANGE.
+    assert_eq!(slope_div(0, 511), SLOPERANGE);
+    // Shallow slope y/x = 1/256: ans = 8 * 65536 / 65536 = 8.
+    assert_eq!(slope_div(1 << 16, 256 << 16), 8);
+    // x == y: exactly the top of the slope slice.
+    assert_eq!(slope_div(4 << 16, 4 << 16), 2048);
+    // Steeper than 1 clamps.
+    assert_eq!(slope_div(8 << 16, 4 << 16), SLOPERANGE);
+}
+
+// --------------------------------------------------- blockmap iteration
+
+#[test]
+fn block_lines_iterate_unique_over_a_block() {
+    use doom_core::level::{BlockCursor, block_column, block_row};
+    let set = load_fixture("one-room.wad");
+    let level = build_level(&set, "MAP01").expect("builds");
+    let mut cursor = BlockCursor::new(level.lines.len());
+    // MAPBLOCKSHIFT = FRACBITS + 7: blocks are 128 world units. Position
+    // (128, 64) with the fixture's grid origin (-128, -128) lands in
+    // column (128 + 128) >> 7 = 2, row (64 + 128) >> 7 = 1.
+    let x = Fixed(128 * FRACUNIT);
+    let y = Fixed(64 * FRACUNIT);
+    let (org_x, org_y) = level.blockmap_origin();
+    let column = block_column(x, org_x);
+    let row = block_row(y, org_y);
+    assert_eq!(column, 2);
+    assert_eq!(row, 1);
+    let first: Vec<u16> = cursor.block_lines(&level, column, row).collect();
+    assert!(!first.is_empty(), "the block covers part of the room");
+    // The same block yields the same list twice: the cursor dedups per pass.
+    let second: Vec<u16> = cursor.block_lines(&level, column, row).collect();
+    assert_eq!(first, second);
+    // Every line index is in range and unique.
+    let mut seen = std::collections::BTreeSet::new();
+    for line in &first {
+        assert!((*line as usize) < level.lines.len());
+        assert!(seen.insert(*line), "no duplicates within a pass");
+    }
+    // Out-of-range blocks iterate empty, like P_BlockLinesIterator's guard.
+    let empty: Vec<u16> = cursor.block_lines(&level, 99, 0).collect();
+    assert!(empty.is_empty());
+}
+
 // ------------------------------------------------------------ line opening
 
 #[test]
