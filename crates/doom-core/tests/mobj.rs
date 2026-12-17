@@ -231,3 +231,112 @@ fn thing_links_survive_a_save_round_trip() {
     // The sector list still reaches the restored mobj.
     assert!(restored.sector_things(0).any(|h| h == a));
 }
+
+// ------------------------------------------------- position checks and moves
+
+#[test]
+fn check_position_reports_room_bounds() {
+    let set = one_room();
+    let mut game = Game::load_level(&set, "MAP01").unwrap();
+    let player = spawn_imp(&mut game, 128, 64);
+    let (free, check) = game.check_position(player, Fixed(128 * 65_536), Fixed(64 * 65_536));
+    assert!(free, "own position is free");
+    assert_eq!(check.floor_z, Fixed(0));
+}
+
+#[test]
+fn try_move_into_a_one_sided_wall_fails() {
+    let set = one_room();
+    let mut game = Game::load_level(&set, "MAP01").unwrap();
+    let player = spawn_imp(&mut game, 128, 64);
+    // The west wall is at x=0; radius 20 stops the mobj at x=20.
+    let moved = game.try_move(player, Fixed(10 * 65_536), Fixed(64 * 65_536));
+    assert!(!moved);
+    assert_eq!(game.mobj(player).unwrap().x, Fixed(128 * 65_536));
+    // A legal step east succeeds and updates the position and links.
+    let moved = game.try_move(player, Fixed(160 * 65_536), Fixed(64 * 65_536));
+    assert!(moved);
+    let mobj = game.mobj(player).unwrap();
+    assert_eq!(mobj.x, Fixed(160 * 65_536));
+    // The centre block moved from column 2 to column 3.
+    let (org_x, org_y) = game.level().blockmap_origin();
+    let column = doom_core::level::block_column(mobj.x, org_x);
+    let row = doom_core::level::block_row(mobj.y, org_y);
+    assert!(game.block_things(column, row).any(|h| h == player));
+    assert!(!game.block_things(column - 1, row).any(|h| h == player));
+}
+
+#[test]
+fn solid_mobjs_block_each_other() {
+    let set = one_room();
+    let mut game = Game::load_level(&set, "MAP01").unwrap();
+    let a = spawn_imp(&mut game, 128, 64);
+    spawn_imp(&mut game, 128, 130);
+    // Radii 20+20: anything whose centre is closer than 40 units blocks.
+    let moved = game.try_move(a, Fixed(128 * 65_536), Fixed(100 * 65_536));
+    assert!(!moved, "solid mobj 30 units away blocks");
+    let moved = game.try_move(a, Fixed(128 * 65_536), Fixed(176 * 65_536));
+    assert!(moved, "46 units away is free");
+}
+
+#[test]
+fn a_closed_door_blocks_by_ceiling_not_by_wall() {
+    let path = format!("{}/../../assets/tests/door.wad", env!("CARGO_MANIFEST_DIR"));
+    let bytes = std::fs::read(&path).unwrap();
+    let iwad = WadArchive::from_bytes(&bytes).unwrap();
+    let set = WadSet::from_archives(vec![iwad]).unwrap();
+    let mut game = Game::load_level(&set, "MAP01").unwrap();
+    // Spawn in room A, west of the door at x=112.
+    let player = spawn_imp(&mut game, 48, 64);
+    // The door trigger line is two-sided with a closed (ceiling 0) sector:
+    // PIT_CheckLine passes it, P_TryMove fails on the height check. Real
+    // moves are small steps; the destination bbox at x=100 straddles the
+    // door line (radius 20), so the opening is checked.
+    let moved = game.try_move(player, Fixed(100 * 65_536), Fixed(64 * 65_536));
+    assert!(!moved, "the closed door does not fit");
+}
+
+#[test]
+fn crossing_a_special_line_is_queued_for_the_specials_system() {
+    // Build one-room.wad with the partition line special 1 (DR door).
+    let bytes = make_one_room_with_special_partition();
+    let iwad = WadArchive::from_bytes(&bytes).unwrap();
+    let set = WadSet::from_archives(vec![iwad]).unwrap();
+    let mut game = Game::load_level(&set, "MAP01").unwrap();
+    let player = spawn_imp(&mut game, 32, 64);
+    // Real movement steps ≤ 50 units; the cross fires when a landing spot
+    // still straddles the line with the side flipped (here x=136 from 128).
+    for x in [64, 96, 128, 136, 160, 192] {
+        game.try_move(player, Fixed(x * 65_536), Fixed(64 * 65_536));
+    }
+    let crossed = game.take_pending_line_crosses();
+    assert_eq!(
+        crossed,
+        vec![(4u16, 1u32)],
+        "the DR line queued with its old side"
+    );
+    // Crossing back queues again with the other old side.
+    for x in [160, 136, 112, 96, 32] {
+        game.try_move(player, Fixed(x * 65_536), Fixed(64 * 65_536));
+    }
+    assert_eq!(game.take_pending_line_crosses(), vec![(4u16, 0u32)]);
+}
+
+fn make_one_room_with_special_partition() -> Vec<u8> {
+    // one-room.wad with the partition line's special patched to 1 (DR door).
+    let path = format!(
+        "{}/../../assets/tests/one-room.wad",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut bytes = std::fs::read(&path).unwrap();
+    let tableofs = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let linedefs_entry = tableofs + 16 * 2;
+    let offset = u32::from_le_bytes(
+        bytes[linedefs_entry..linedefs_entry + 4]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    // Linedef 4, special field at record byte 6.
+    bytes[offset + 4 * 14 + 6..offset + 4 * 14 + 8].copy_from_slice(&1u16.to_le_bytes());
+    bytes
+}

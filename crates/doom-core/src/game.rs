@@ -8,13 +8,30 @@
 //! real save format (ADR 0003); it stores authored state only.
 
 use crate::arena::{Arena, Handle};
-use crate::fixed::Fixed;
+use crate::fixed::{FRACUNIT, Fixed};
 use crate::input::TickCommand;
-use crate::level::{Level, LevelError, build_level, point_in_subsector};
+use crate::level::{BlockCursor, Level, LevelError, build_level, point_in_subsector};
 use crate::mobj::{MFlags, Mobj, MobjSpawn, ON_CEILING_Z, ON_FLOOR_Z};
 use crate::rng::Rng;
 use crate::tables::Angle;
 use doom_wad::WadSet;
+
+/// Line flags from `doomdata.h`.
+pub const ML_BLOCKING: u16 = 1;
+pub const ML_BLOCKMONSTERS: u16 = 2;
+
+/// The working state of one `P_CheckPosition` run, returned alongside the
+/// verdict instead of living in globals.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PositionCheck {
+    pub floor_z: Fixed,
+    pub ceiling_z: Fixed,
+    pub drop_off_z: Fixed,
+    pub ceiling_line: Option<u16>,
+    pub float_ok: bool,
+    pub special_hits: Vec<u16>,
+    pub subsector: u16,
+}
 
 /// Serialisation failures of the dynamic-state prototype.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +68,8 @@ pub struct Game {
     sector_thing_heads: Vec<Option<Handle<Mobj>>>,
     /// Heads of the blockmap thing lists, flattened (column-major).
     block_thing_heads: Vec<Option<Handle<Mobj>>>,
+    /// Queue of crossed special lines from `P_TryMove`.
+    pending_line_crosses: Vec<(u16, u32)>,
 }
 
 impl Game {
@@ -70,6 +89,7 @@ impl Game {
                 rng: Rng::new(),
             },
             mobjs: Arena::new(),
+            pending_line_crosses: Vec::new(),
         })
     }
 
@@ -107,6 +127,7 @@ impl Game {
             mom_x: Fixed(0),
             mom_y: Fixed(0),
             mom_z: Fixed(0),
+            player: false,
             subsector,
             sector: 0,
             snext: None,
@@ -264,6 +285,189 @@ impl Game {
         self.state.tick = self.state.tick.wrapping_add(1);
     }
 
+    /// Pending line crosses, port of the immediate `P_CrossSpecialLine`
+    /// dispatch: `(linedef index, old side)`. Drains the queue; the
+    /// specials system consumes it.
+    pub fn take_pending_line_crosses(&mut self) -> Vec<(u16, u32)> {
+        std::mem::take(&mut self.pending_line_crosses)
+    }
+
+    /// Port of `P_CheckPosition`: can the mobj stand at (x, y)?
+    ///
+    /// The original keeps its working state in globals; here a
+    /// `PositionCheck` is returned alongside the verdict. Thing checks run
+    /// first with `MAXRADIUS` padding, then line checks without, exactly as
+    /// upstream. The skullfly-damage, missile-hit and touch-special
+    /// branches of `PIT_CheckThing` are deferred to the interaction cycle
+    /// and documented there.
+    pub fn check_position(
+        &mut self,
+        handle: Handle<Mobj>,
+        x: Fixed,
+        y: Fixed,
+    ) -> (bool, PositionCheck) {
+        let thing = *self.mobjs.get(handle).expect("live mobj");
+        let radius = thing.radius;
+        let mut check = PositionCheck::default();
+        // tmbbox order: BOXLEFT, BOXRIGHT, BOXBOTTOM, BOXTOP.
+        let bbox = [x - radius, x + radius, y - radius, y + radius];
+        let newsubsec = crate::level::point_in_subsector(&self.level, x, y);
+        let sector = self.level.ssector_sectors[newsubsec as usize] as usize;
+        check.floor_z = self.level.sectors[sector].floor_height;
+        check.drop_off_z = check.floor_z;
+        check.ceiling_z = self.level.sectors[sector].ceiling_height;
+        check.subsector = newsubsec;
+        if thing.flags.any(MFlags::NOCLIP) {
+            return (true, check);
+        }
+        let (org_x, org_y) = self.level.blockmap_origin();
+        let max_radius = Fixed(32 * FRACUNIT); // MAXRADIUS
+        // Thing checks: padded blocks.
+        let xl = (bbox[0].0 - org_x.0 - max_radius.0) >> crate::level::MAPBLOCK_SHIFT;
+        let xh = (bbox[1].0 - org_x.0 + max_radius.0) >> crate::level::MAPBLOCK_SHIFT;
+        let yl = (bbox[2].0 - org_y.0 - max_radius.0) >> crate::level::MAPBLOCK_SHIFT;
+        let yh = (bbox[3].0 - org_y.0 + max_radius.0) >> crate::level::MAPBLOCK_SHIFT;
+        for bx in xl..=xh {
+            for by in yl..=yh {
+                let column = bx as u16;
+                let row = by as u16;
+                for other in self.block_things(column, row).collect::<Vec<_>>() {
+                    if other == handle {
+                        continue;
+                    }
+                    let Some(other_mobj) = self.mobjs.get(other) else {
+                        continue;
+                    };
+                    // Deferred branches (skullfly, missile, touch) land
+                    // with the interaction port; the solid check matches
+                    // the tail of PIT_CheckThing.
+                    if !other_mobj
+                        .flags
+                        .any(MFlags::SOLID | MFlags::SPECIAL | MFlags::SHOOTABLE)
+                    {
+                        continue;
+                    }
+                    let blockdist = other_mobj.radius + radius;
+                    if (other_mobj.x.0 - x.0).abs() >= blockdist.0
+                        || (other_mobj.y.0 - y.0).abs() >= blockdist.0
+                    {
+                        continue;
+                    }
+                    if other_mobj.flags.any(MFlags::SOLID) {
+                        return (false, check);
+                    }
+                }
+            }
+        }
+        // Line checks: unpadded blocks.
+        let xl = (bbox[0].0 - org_x.0) >> crate::level::MAPBLOCK_SHIFT;
+        let xh = (bbox[1].0 - org_x.0) >> crate::level::MAPBLOCK_SHIFT;
+        let yl = (bbox[2].0 - org_y.0) >> crate::level::MAPBLOCK_SHIFT;
+        let yh = (bbox[3].0 - org_y.0) >> crate::level::MAPBLOCK_SHIFT;
+        let mut cursor = BlockCursor::new(self.level.lines.len());
+        for bx in xl..=xh {
+            for by in yl..=yh {
+                let column = bx as u16;
+                let row = by as u16;
+                let lines: Vec<u16> = cursor.block_lines(&self.level, column, row).collect();
+                for linedef in lines {
+                    let line = &self.level.lines[linedef as usize];
+                    // PIT_CheckLine's early rejects.
+                    if bbox[1].0 <= line.bbox[0].0
+                        || bbox[0].0 >= line.bbox[1].0
+                        || bbox[3].0 <= line.bbox[2].0
+                        || bbox[2].0 >= line.bbox[3].0
+                    {
+                        continue;
+                    }
+                    if crate::level::box_on_line_side(&bbox, line) != -1 {
+                        continue;
+                    }
+                    if line.back_sector.is_none() {
+                        return (false, check); // one-sided line
+                    }
+                    if !thing.flags.any(MFlags::MISSILE) {
+                        if line.flags & ML_BLOCKING != 0 {
+                            return (false, check);
+                        }
+                        if !thing.player && line.flags & ML_BLOCKMONSTERS != 0 {
+                            return (false, check);
+                        }
+                    }
+                    let opening = crate::level::line_opening(&self.level, linedef);
+                    if opening.open_top.0 < check.ceiling_z.0 {
+                        check.ceiling_z = opening.open_top;
+                        check.ceiling_line = Some(linedef);
+                    }
+                    if opening.open_bottom.0 > check.floor_z.0 {
+                        check.floor_z = opening.open_bottom;
+                    }
+                    if opening.low_floor.0 < check.drop_off_z.0 {
+                        check.drop_off_z = opening.low_floor;
+                    }
+                    if line.special != 0 {
+                        // The original overran a fixed array of 8; the
+                        // relaxed-limits rule makes this growable.
+                        check.special_hits.push(linedef);
+                    }
+                }
+            }
+        }
+        (true, check)
+    }
+
+    /// Port of `P_TryMove`: attempt a move; on success the position and
+    /// links update and crossed special lines are queued.
+    pub fn try_move(&mut self, handle: Handle<Mobj>, x: Fixed, y: Fixed) -> bool {
+        let thing = *self.mobjs.get(handle).expect("live mobj");
+        let (can_stand, mut check) = self.check_position(handle, x, y);
+        if !can_stand {
+            return false;
+        }
+        if !thing.flags.any(MFlags::NOCLIP) {
+            if check.ceiling_z.0 - check.floor_z.0 < thing.height.0 {
+                return false; // doesn't fit
+            }
+            check.float_ok = true;
+            if !thing.flags.any(MFlags::TELEPORT) && check.ceiling_z.0 - thing.z.0 < thing.height.0
+            {
+                return false; // must lower itself to fit
+            }
+            if !thing.flags.any(MFlags::TELEPORT) && check.floor_z.0 - thing.z.0 > 24 * FRACUNIT {
+                return false; // too big a step up
+            }
+            if !thing.flags.any(MFlags::DROPOFF | MFlags::FLOAT)
+                && check.floor_z.0 - check.drop_off_z.0 > 24 * FRACUNIT
+            {
+                return false; // don't stand over a dropoff
+            }
+        }
+        let old_x = thing.x;
+        let old_y = thing.y;
+        self.unset_thing_position(handle);
+        {
+            let mobj = self.mobjs.get_mut(handle).unwrap();
+            mobj.floor_z = check.floor_z;
+            mobj.ceiling_z = check.ceiling_z;
+            mobj.x = x;
+            mobj.y = y;
+        }
+        self.set_thing_position(handle);
+        if !thing.flags.any(MFlags::TELEPORT | MFlags::NOCLIP) {
+            for linedef in &check.special_hits {
+                let line = &self.level.lines[*linedef as usize];
+                let side = crate::level::point_on_line_side(x, y, line);
+                let oldside = crate::level::point_on_line_side(old_x, old_y, line);
+                if side != oldside {
+                    // Vanilla dispatches P_CrossSpecialLine here; queued
+                    // until the specials system lands.
+                    self.pending_line_crosses.push((*linedef, oldside));
+                }
+            }
+        }
+        true
+    }
+
     /// Read-only access to the built level for renderers and UI.
     pub fn level(&self) -> &Level {
         &self.level
@@ -300,6 +504,7 @@ impl Game {
                 out.extend_from_slice(&mobj.mom_z.0.to_le_bytes());
                 out.extend_from_slice(&mobj.subsector.to_le_bytes());
                 out.extend_from_slice(&mobj.sector.to_le_bytes());
+                out.push(u8::from(mobj.player));
                 write_opt_u32(out, mobj.block);
                 write_opt_handle(out, mobj.snext);
                 write_opt_handle(out, mobj.sprev);
@@ -346,7 +551,7 @@ impl Game {
                 self.mobjs.restore_slot(slot, generation, None);
                 continue;
             }
-            if pos + 52 > data.len() {
+            if pos + 53 > data.len() {
                 return Err(SaveError::Truncated);
             }
             let read_u32 = |p: usize| u32::from_le_bytes(data[p..p + 4].try_into().expect("4"));
@@ -365,6 +570,7 @@ impl Game {
                 mom_y: Fixed(read_i32(pos + 40)),
                 mom_z: Fixed(read_i32(pos + 44)),
                 subsector: u16::from_le_bytes([data[pos + 48], data[pos + 49]]),
+                player: data[pos + 52] != 0,
                 sector: u16::from_le_bytes([data[pos + 50], data[pos + 51]]),
                 snext: None,
                 sprev: None,
@@ -372,7 +578,7 @@ impl Game {
                 bnext: None,
                 bprev: None,
             };
-            pos += 52;
+            pos += 53;
             let block = read_opt_u32(data, &mut pos)?;
             let snext = read_opt_handle(data, &mut pos)?;
             let sprev = read_opt_handle(data, &mut pos)?;
