@@ -315,19 +315,25 @@ then the ticker.
 
 - [ ] `p_maputl` port: `PointInSubsector`, blockmap iteration, mobj movement
   helpers, line/side lookup utilities.
-  **In progress (cycles 26–28):** lines carry the computed geometry of
+  **In progress (cycles 26–29):** lines carry the computed geometry of
   `P_LoadLineDefs`; ported and reference-tested: `point_on_line_side`,
   `point_on_divline_side`, `line_opening` (single-sided deviation),
-  `intercept_vector`, `box_on_line_side`, `SlopeDiv` + `tantoangle`
-  (2048-entry `SLOPERANGE`, verbatim table), `point_to_angle` (verified
-  against the compiled original), and deduped blockmap iteration
-  (`BlockCursor` as the caller-owned `validcount`; blocks are 128 units,
-  `MAPBLOCKSHIFT = 23` — the fixture generator now matches). Remaining:
-  position set/unset against sectors and blocks, `R_PointInSubsector`.
+  `intercept_vector`, `box_on_line_side`, `SlopeDiv` + `tantoangle`,
+  `point_to_angle`, deduped blockmap iteration (`BlockCursor`), and
+  `point_in_subsector` (the BSP walk). Remaining: position set/unset
+  against sectors and blocks (`P_SetThingPosition`), which needs the
+  sector/block links added to `Mobj` next.
 - [ ] `p_map` port: `use_lines`, `check_position`, radius attack, cross-line
   and cross-special triggering, sight (from `p_sight.c`).
 - [ ] `p_mobj` port: mobj states/frames (`info.c` tables as static data),
   spawn/remove against `Arena<Mobj>`, radius/flags.
+  **Started (cycle 30):** `Mobj` and `MobjSpawn` with the verbatim `MF_*`
+  flags; `Game` holds `Arena<Mobj>` with `spawn_mobj` (the `P_SpawnMobj`
+  placement: subsector sector floor, `ON_CEILING_Z` hanging, explicit z
+  sentinels) and removal; the save format stores the arena **slot-exactly**
+  (tags, generations, ascending free order), and the Arena now hands out
+  free slots in ascending order so restores are byte-identical.
+  States/frames and thinker integration arrive with `p_tick`.
 - [ ] `p_user` port: player movement incl. friction; `p_pspr` weapon
   animation and firing on the player's own thinker.
 - [ ] `p_enemy` port: AI movement, targeting, attacks, missile spawning.
@@ -759,3 +765,12 @@ New, raised by this plan:
   reference had used a wrong `SLOPERANGE` (4 instead of 2048) and the
   fixture generator built 256-unit blockmap blocks instead of vanilla's
   128 — both fixed and fixtures regenerated.
+- 2026-12-17 — cycles 29–30: `point_in_subsector` (the `R_PointInSubsector`
+  BSP walk); the mobj data model with verbatim `MF_*` flags, `Game` arena
+  integration, and `P_SpawnMobj` placement (sector floor, ceiling-hang,
+  explicit-z sentinels); the save format now stores the mobj arena
+  slot-exactly (tags, generations, ascending free order) with `Corrupt`
+  detection, and the Arena hands out free slots in ascending order so a
+  restored game is byte-identical. The fuzz-style serialization test
+  caught a payload-size mismatch (12 u32 + u16 = 50 bytes, not 58) before
+  commit.
