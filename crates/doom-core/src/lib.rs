@@ -11,4 +11,5 @@
 use doom_wad as _;
 
 pub mod fixed;
+pub mod rng;
 pub mod tables;
