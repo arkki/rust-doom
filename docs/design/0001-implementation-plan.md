@@ -540,6 +540,9 @@ only if it is demonstrably smaller in risk and effort than building the
 subsystem on std. This strengthens, and does not change, the ADR 0001
 licence rules (decision 12).
 
+Detailed external-project reviews (guidance only, no code copied) live in
+`docs/reviews/`: [room4doom](../reviews/0001-room4doom-comparison.md).
+
 Carried from ADR 0001 (not restated here unless new light was shed):
 
 1. GPL-2-only vs GPL-2-or-later — unchanged, repo file is GPL-2.
