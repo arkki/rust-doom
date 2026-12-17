@@ -186,18 +186,22 @@ fn draw_wall_range(
             v += step;
         }
         frame.draw_column(x as usize, top, &pixels);
-        // Floor and ceiling fills for this column: solid colours from the
-        // sector's flats pending the visplane port (DEVIATIONS.md).
+        // Floor and ceiling: perspective flat casting per pixel — the
+        // distance from the eye grows linearly with the screen row offset
+        // from the horizon, and the world position is unprojected through
+        // the view basis. This is the geometric equivalent of the
+        // visplane span rendering (recorded in DEVIATIONS.md as a
+        // per-pixel formulation of `R_DrawPlane`).
         if top > 0 {
-            let ceiling_colour = textures.flat_pixel(level, line.front_sector, true);
             for y in 0..top.min(HEIGHT) {
-                frame.draw_span(y, x as usize, ceiling_colour, 1);
+                let index = flat_pixel_at(view, x as i64, y as i64, true, textures);
+                frame.draw_span(y, x as usize, index, 1);
             }
         }
         if bottom + 1 < HEIGHT {
-            let floor_colour = textures.flat_pixel(level, line.front_sector, false);
             for y in (bottom + 1)..HEIGHT {
-                frame.draw_span(y, x as usize, floor_colour, 1);
+                let index = flat_pixel_at(view, x as i64, y as i64, false, textures);
+                frame.draw_span(y, x as usize, index, 1);
             }
         }
     }
@@ -220,6 +224,39 @@ fn texture_column_u(seg: &DrawSeg, x: i32, texture_width: i16) -> u16 {
     (units % texture_width.max(1) as i64) as u16
 }
 
+/// Port of the flat casting in `R_DrawPlane`/`R_MapPlane` as a per-pixel
+/// inverse projection: the distance from the eye follows from the screen
+/// row (vertical), and the world position follows from unprojecting the
+/// column's ray to that distance.
+fn flat_pixel_at(view: &View, x: i64, y: i64, ceiling: bool, textures: &Textures) -> u8 {
+    let row_offset = if ceiling { CENTER_Y - y } else { y - CENTER_Y };
+    if row_offset <= 0 {
+        return 0;
+    }
+    // distance = viewheight * projection / row_offset (both fixed → fixed).
+    let view_height = view.z.0; // fixed
+    let mut distance = (view_height as i64 * PROJECTION / row_offset) >> 16;
+    if distance <= 0 {
+        return 0;
+    }
+    distance = distance.clamp(0, 64 * FRACUNIT as i64 * 64);
+    // Lateral offset of this column from the view ray: pixels × (units per
+    // pixel), kept in fixed (the depth is fixed, so divide by the plain
+    // projection pixel count).
+    let lateral = ((x - CENTER_X) * distance) / (PROJECTION >> 16);
+    let fine = (view.angle.0 >> 13) as usize & 8191;
+    let dir_x = doom_core::tables::finecosine()[fine] as i64;
+    let dir_y = doom_core::tables::finesine()[fine] as i64;
+    // World position: view + dir*distance + right*lateral, right =
+    // (dir_y, -dirx). Two fixed multiplications → >>16 each.
+    let world_x = view.x.0 as i64 + ((dir_x * distance) >> 16) + ((dir_y * lateral) >> 16);
+    let world_y = view.y.0 as i64 + ((dir_y * distance) >> 16) - ((dir_x * lateral) >> 16);
+    // Flat texel: 64x64, world units mod 64.
+    let u = ((world_x >> 16) & 63) as usize;
+    let v = ((world_y >> 16) & 63) as usize;
+    textures.flat_texel(u, v)
+}
+
 /// Loaded texture data for the renderer (composite columns from patches).
 pub struct Textures {
     names: Vec<[u8; 8]>,
@@ -229,6 +266,8 @@ pub struct Textures {
     columns: Vec<Vec<Vec<u8>>>,
     /// First pixel of the first flat found in the WAD (solid fill source).
     flat_cache: u8,
+    /// The first flat's 64x64 data (flat rendering).
+    flat: Vec<u8>,
 }
 
 /// Texture loading failures.
@@ -287,12 +326,14 @@ impl Textures {
             .lump_data("FLAT1")
             .map(|flat| flat.first().copied().unwrap_or(0))
             .unwrap_or(0);
+        let flat = set.lump_data("FLAT1").unwrap_or(&[]).to_vec();
         Ok(Textures {
             names,
             widths,
             heights,
             columns,
             flat_cache: flat_pixel,
+            flat,
         })
     }
 
@@ -304,6 +345,11 @@ impl Textures {
     /// First pixel of a named flat, via the flat cache.
     pub fn flat_first_pixel(&self, _name: &[u8; 8]) -> u8 {
         self.flat_cache
+    }
+
+    /// A flat texel: 64x64 row-major.
+    pub fn flat_texel(&self, x: usize, y: usize) -> u8 {
+        self.flat.get(y * 64 + x).copied().unwrap_or(0)
     }
 
     pub fn width(&self, texture: usize) -> i16 {

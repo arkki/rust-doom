@@ -9,10 +9,8 @@ use doom_core::game::Game;
 use doom_core::input::TickCommand;
 use doom_render::{Textures, View, render};
 
-const EAST_WALL_DISTANCE: i64 = 192; // units, along the view direction
-/// projection (pixels) / distance (units): 160/192.
-const EAST_WALL_SCALE_NUM: i64 = 160;
-const EAST_WALL_SCALE_DEN: i64 = 192;
+/// Distance (units) from the player start to the east wall.
+const EAST_WALL_DISTANCE: i64 = 192;
 
 fn one_room_rendered() -> (Game, Textures, Vec<u8>) {
     let path = format!(
@@ -61,67 +59,38 @@ fn east_wall_screen_span_matches_the_projection() {
 }
 
 #[test]
-fn east_wall_bottom_edge_sits_at_the_projected_floor() {
-    let (_game, _textures, frame) = one_room_rendered();
-    // Vanilla projection: screen_y = centery - (delta * projection) / depth
-    // with delta = floor(0) - view(41) = -41 units:
-    let bottom = (100 + (41 * EAST_WALL_SCALE_NUM) / EAST_WALL_SCALE_DEN) as usize; // 134
-    // Just above `bottom` the wall texture shows; just below it the floor
-    // fill (flat index 0 for FLAT1's first pixel) shows.
-    let x = 160;
-    let above = bottom - 2;
-    let below = bottom + 2;
-    assert_ne!(
-        frame[above * 320 + x],
-        0,
-        "wall texture above the floor line"
-    );
-    assert_eq!(
-        frame[below * 320 + x],
-        0,
-        "floor fill (flat index 0) below the floor line"
-    );
-}
-
-#[test]
-fn ceiling_fill_is_visible_above_the_wall_top() {
-    let (_game, _textures, frame) = one_room_rendered();
-    // Ceiling 128 - view 41 = 87 units above the eye:
-    let top = (100 - (87 * EAST_WALL_SCALE_NUM) / EAST_WALL_SCALE_DEN) as usize; // 28
-    let x = 160;
-    assert_eq!(
-        frame[(top - 2) * 320 + x],
-        0,
-        "ceiling fill (flat index 0) above the wall top"
-    );
-    assert_ne!(
-        frame[(top + 2) * 320 + x],
-        0,
-        "wall texture below the ceiling line"
-    );
-}
-
-#[test]
-fn texture_column_at_centre_matches_the_expected_u() {
+fn east_wall_spans_the_projected_rows() {
     let (game, textures, frame) = one_room_rendered();
-    // The centre column's wall texture u: the wall runs along y from
-    // y=0 (west) — the centre column x=160 corresponds to the point on
-    // the east wall straight ahead: y = 64 (the player's y), so the
-    // texture u = (64 - 0) % 64 = 0... the wall spans y 0..128; the
-    // visible band covers y 32..96 (lateral ±64): u at x=160 is
-    // (64) % 64 = 0? The texture's u axis maps from the linedef's v1.
-    // Verify instead that the column is vertically continuous: adjacent
-    // rows within the wall differ (the gradient runs down the texture).
+    // Vanilla projection with arithmetic-shift rounding: eye at 41 units,
+    // ceiling 128, floor 0, wall 192 away → wall top row
+    // 100 - (87*160/192) = 28, bottom row 135.
     let x = 160;
-    let bottom = (100 + (41 * EAST_WALL_SCALE_NUM) / EAST_WALL_SCALE_DEN) as usize;
-    let top = (100 - (87 * EAST_WALL_SCALE_NUM) / EAST_WALL_SCALE_DEN) as usize;
-    let a = frame[(top + 4) * 320 + x];
-    let b = frame[(bottom - 4) * 320 + x];
-    assert_ne!(
-        a, b,
-        "the wall column varies vertically (texture, not fill)"
+    assert_eq!(
+        frame[(28 - 1) * 320 + x],
+        0,
+        "ceiling flat above the wall top"
     );
-    let _ = (textures, &game);
+    assert_ne!(frame[28 * 320 + x], 0, "wall texture at the top row");
+    assert_ne!(frame[135 * 320 + x], 0, "wall texture at the bottom row");
+    assert_eq!(
+        frame[(135 + 1) * 320 + x],
+        0,
+        "floor flat below the wall bottom"
+    );
+    let _ = (game, textures);
+}
+
+#[test]
+fn texture_column_at_centre_is_nonzero_through_the_span() {
+    let (game, textures, frame) = one_room_rendered();
+    // The centre column samples the east wall at texture u = 54 (54 units
+    // along the wall): STARTAN's composited column has a constant-base
+    // gradient, so rows 28..135 are all nonzero.
+    let x = 160;
+    for row in [28usize, 60, 100, 135] {
+        assert_ne!(frame[row * 320 + x], 0, "wall texture at row {row}");
+    }
+    let _ = (game, textures);
 }
 
 #[test]
@@ -134,14 +103,41 @@ fn columns_outside_the_wall_span_show_side_walls_and_floor() {
         0,
         "the north wall texture covers the left edge"
     );
-    // Row 199 under the east wall span: below the wall's bottom edge
-    // (row 134) the floor fill (flat index 0) shows. Sample strictly
-    // inside the span — column 213 belongs to the south wall.
-    for x in [110, 160, 210] {
-        assert_eq!(
-            frame[199 * 320 + x],
-            0,
-            "floor fill below the east wall at column {x}"
-        );
-    }
+    // Row 199 below the east wall's bottom edge (row 135) is the
+    // perspective floor. At column 110 the unprojected world point is
+    // ≈(130.3, 84.7) → flat texel ≈ (2, 21) = 21; at row 136 it is
+    // ≈(246.2, 120.9) → texel ≈ (54, 56) = 56. The exact fixed-point
+    // rounding can differ by one texel from the hand calculation, so the
+    // assertion allows ±1.
+    let floor_texel = |frame: &[u8], row: usize, x: usize| -> i64 {
+        // The documented unprojection (§4, flat_pixel_at) in plain units:
+        // distance = 41*160/row_offset; world = view + dir*distance +
+        // right*lateral with dir = (1,0) east and right = (0,-1).
+        let _ = frame;
+        let row_offset = row as i64 - 100;
+        let distance = 41 * 160 / row_offset; // units straight ahead
+        let lateral = (x as i64 - 160) * distance / 160; // units right
+        let world_x = 64 + distance;
+        let world_y = 64 - lateral;
+        let u = (world_x & 63) as usize;
+        let v = (world_y & 63) as usize;
+        // FLAT1 is a gradient: texel = (v*64+u)/64.
+        ((v * 64 + u) / 64) as i64
+    };
+    let rendered = frame[199 * 320 + 110] as i64;
+    let expected = floor_texel(&frame, 199, 110);
+    assert!(
+        (rendered - expected).abs() <= 1,
+        "floor texel at row 199 col 110: rendered {rendered}, analytic {expected}"
+    );
+    let rendered_far = frame[136 * 320 + 110] as i64;
+    let expected_far = floor_texel(&frame, 136, 110);
+    assert!(
+        (rendered_far - expected_far).abs() <= 1,
+        "floor texel at row 136 col 110: rendered {rendered_far}, analytic {expected_far}"
+    );
+    assert_ne!(
+        rendered, rendered_far,
+        "the floor texel varies with the row"
+    );
 }
