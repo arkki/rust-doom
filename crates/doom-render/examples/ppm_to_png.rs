@@ -13,9 +13,11 @@ fn adler32(data: &[u8]) -> u32 {
 
 fn chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let mut out = (data.len() as u32).to_be_bytes().to_vec();
-    out.extend_from_slice(tag);
-    out.extend_from_slice(data);
-    let crc = crc32(&out);
+    // The CRC covers tag + data only, not the length prefix.
+    let mut crc_payload = tag.to_vec();
+    crc_payload.extend_from_slice(data);
+    let crc = crc32(&crc_payload);
+    out.extend_from_slice(&crc_payload);
     out.extend_from_slice(&crc.to_be_bytes());
     out
 }
@@ -59,7 +61,7 @@ fn main() {
         let mut pos = 0;
         let mut found = 0;
         let bytes = &ppm;
-        while found < 3 {
+        while found < 4 {
             while bytes[pos].is_ascii_whitespace() {
                 pos += 1;
             }
