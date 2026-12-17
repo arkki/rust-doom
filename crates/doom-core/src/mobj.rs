@@ -93,6 +93,8 @@ pub struct Mobj {
     pub mom_z: crate::fixed::Fixed,
     /// True for the player's mobj (affects `ML_BLOCKMONSTERS`).
     pub player: bool,
+    /// The thing type, port of `mobj_t::type` (`MT_*` editor numbers).
+    pub type_id: u16,
     /// Subsector index resolved at spawn/last move (`R_PointInSubsector`).
     pub subsector: u16,
     /// Sector of the subsector (`subsector_t::sector`), set by

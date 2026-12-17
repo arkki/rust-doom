@@ -13,12 +13,23 @@ use std::marker::PhantomData;
 /// A typed reference into an `Arena<T>`: slot index plus generation.
 ///
 /// Plain copyable data, so handles serialise with the game state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+//
+// Copy/Clone are implemented manually below: a handle is two integers and
+// is Copy for every T (the derive would require T: Copy).
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Handle<T> {
     index: u32,
     generation: u32,
     _type: PhantomData<fn() -> T>,
 }
+
+impl<T> Clone for Handle<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Handle<T> {}
 
 impl<T> Handle<T> {
     /// Slot index this handle points at.

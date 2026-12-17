@@ -90,11 +90,11 @@ fn removal_invalidates_the_handle() {
     let set = one_room();
     let mut game = Game::load_level(&set, "MAP01").unwrap();
     let handle = spawn_imp(&mut game, 128, 64);
-    assert_eq!(game.mobj_count(), 1);
+    assert_eq!(game.mobj_count(), 2, "the map player start spawns too");
     let removed = game.remove_mobj(handle);
     assert!(removed.is_some());
     assert_eq!(game.mobj(handle), None);
-    assert_eq!(game.mobj_count(), 0);
+    assert_eq!(game.mobj_count(), 1);
 }
 
 #[test]
@@ -312,14 +312,14 @@ fn crossing_a_special_line_is_queued_for_the_specials_system() {
     let crossed = game.take_pending_line_crosses();
     assert_eq!(
         crossed,
-        vec![(4u16, 1u32)],
+        vec![(4u16, 1u32, player)],
         "the DR line queued with its old side"
     );
     // Crossing back queues again with the other old side.
     for x in [160, 136, 112, 96, 32] {
         game.try_move(player, Fixed(x * 65_536), Fixed(64 * 65_536));
     }
-    assert_eq!(game.take_pending_line_crosses(), vec![(4u16, 0u32)]);
+    assert_eq!(game.take_pending_line_crosses(), vec![(4u16, 0u32, player)]);
 }
 
 fn make_one_room_with_special_partition() -> Vec<u8> {

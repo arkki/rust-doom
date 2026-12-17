@@ -327,6 +327,9 @@ pub struct Level {
     /// Sector index of each subsector, port of `subsector_t::sector`
     /// (resolved from the first seg's linedef side, validated at build).
     pub ssector_sectors: Vec<u16>,
+    /// Lines touching each sector via either side, port of
+    /// `sector_t::lines` (used by the surrounding-height searches).
+    pub sector_lines: Vec<Vec<u16>>,
     pub reject: Vec<u8>,
     pub blockmap: BlockMap,
 }
@@ -617,8 +620,20 @@ pub fn build_level(set: &WadSet, map: &str) -> Result<Level, LevelError> {
             })
             .collect(),
         nodes: built_nodes,
-        sectors: built_sectors,
+        sectors: built_sectors.clone(),
         ssector_sectors,
+        sector_lines: {
+            let mut lists = vec![Vec::new(); built_sectors.len()];
+            for (line_index, line) in linedefs.iter().enumerate() {
+                if let Some(side) = line.side_right {
+                    lists[sidedefs[side as usize].sector as usize].push(line_index as u16);
+                }
+                if let Some(side) = line.side_left {
+                    lists[sidedefs[side as usize].sector as usize].push(line_index as u16);
+                }
+            }
+            lists
+        },
         reject,
         blockmap,
     })
@@ -666,6 +681,40 @@ impl Level {
             Fixed((i32::from(self.blockmap.origin_x)) << 16),
             Fixed((i32::from(self.blockmap.origin_y)) << 16),
         )
+    }
+
+    /// Port of `getNextSector`: the other sector of a two-sided line, if
+    /// any.
+    fn next_sector(&self, line: &Line, sector: u16) -> Option<u16> {
+        if line.front_sector == sector {
+            line.back_sector
+        } else {
+            Some(line.front_sector)
+        }
+    }
+
+    /// Port of `P_FindLowestCeilingSurrounding`.
+    pub fn find_lowest_ceiling_surrounding(&self, sector: u16) -> Fixed {
+        let mut height = Fixed(i32::MAX);
+        for &line_index in &self.sector_lines[sector as usize] {
+            let Some(other) = self.next_sector(&self.lines[line_index as usize], sector) else {
+                continue;
+            };
+            height = height.min(self.sectors[other as usize].ceiling_height);
+        }
+        height
+    }
+
+    /// Port of `P_FindLowestFloorSurrounding`.
+    pub fn find_lowest_floor_surrounding(&self, sector: u16) -> Fixed {
+        let mut height = Fixed(i32::MAX);
+        for &line_index in &self.sector_lines[sector as usize] {
+            let Some(other) = self.next_sector(&self.lines[line_index as usize], sector) else {
+                continue;
+            };
+            height = height.min(self.sectors[other as usize].floor_height);
+        }
+        height
     }
 }
 

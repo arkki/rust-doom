@@ -19,6 +19,83 @@ use doom_wad::WadSet;
 /// Line flags from `doomdata.h`.
 pub const ML_BLOCKING: u16 = 1;
 pub const ML_BLOCKMONSTERS: u16 = 2;
+/// `MT_TELEPORTMAN` (index from `MT_PLAYER = 0`).
+pub const MT_TELEPORTMAN: u16 = 41;
+/// `VDOORSPEED`: 2 units/tic.
+pub const VDOOR_SPEED: Fixed = Fixed(2 * 65_536);
+/// `VDOORWAIT`: 150 tics.
+pub const VDOOR_WAIT: u32 = 150;
+/// `PLATSPEED * 4` for `downWaitUpStay` lifts.
+pub const LIFT_SPEED: Fixed = Fixed(4 * 65_536);
+/// `TICRATE * PLATWAIT`: 105 tics.
+pub const LIFT_WAIT: u32 = 105;
+
+/// Door kinds, port of `vldoor_e` (the ones the fixtures exercise first).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoorKind {
+    Normal,
+    Open,
+}
+
+/// Port of `vldoor_t`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoorThinker {
+    pub kind: DoorKind,
+    pub sector: u16,
+    /// -1 closing, 0 waiting, 1 opening.
+    pub direction: i32,
+    pub speed: Fixed,
+    pub top_wait: u32,
+    pub top_countdown: u32,
+    pub top_height: Fixed,
+}
+
+/// Plat states, port of `plat_e`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlatStatus {
+    Up,
+    Down,
+    Waiting,
+    InStasis,
+}
+
+/// Port of `plat_t` (the `downWaitUpStay` lift).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlatThinker {
+    pub sector: u16,
+    pub speed: Fixed,
+    pub low: Fixed,
+    pub high: Fixed,
+    pub wait: u32,
+    pub count: u32,
+    pub status: PlatStatus,
+    pub crush: bool,
+}
+
+/// The thinker list, port of the `thinkercap` chain — an enum instead of C
+/// action function pointers (ADR 0001, decision 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Thinker {
+    Door(DoorThinker),
+    Plat(PlatThinker),
+}
+
+impl Thinker {
+    fn sector(&self) -> u16 {
+        match self {
+            Thinker::Door(door) => door.sector,
+            Thinker::Plat(plat) => plat.sector,
+        }
+    }
+}
+
+/// `result_e` from `T_MovePlane`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveResult {
+    Ok,
+    PastDest,
+    Crushed,
+}
 
 /// The working state of one `P_CheckPosition` run, returned alongside the
 /// verdict instead of living in globals.
@@ -56,6 +133,8 @@ const VERSION: u8 = 1;
 pub struct GameState {
     tick: u32,
     rng: Rng,
+    /// Set by the S1 exit special (`G_ExitLevel`), one-shot on read.
+    exit_level: bool,
 }
 
 /// A loaded game: validated level plus mutable state.
@@ -64,33 +143,90 @@ pub struct Game {
     level: Level,
     state: GameState,
     mobjs: Arena<Mobj>,
+    /// The thinker chain, port of `thinkercap`.
+    thinkers: Arena<Thinker>,
+    /// Per-sector mover link, port of `sector_t::specialdata`.
+    sector_specialdata: Vec<Option<Handle<Thinker>>>,
     /// Heads of the sector thing lists, port of `sector_t::thinglist`.
     sector_thing_heads: Vec<Option<Handle<Mobj>>>,
     /// Heads of the blockmap thing lists, flattened (column-major).
     block_thing_heads: Vec<Option<Handle<Mobj>>>,
     /// Queue of crossed special lines from `P_TryMove`.
-    pending_line_crosses: Vec<(u16, u32)>,
+    pending_line_crosses: Vec<(u16, u32, Handle<Mobj>)>,
+    /// The mobj currently acting (use/teleport), like the vanilla globals.
+    teleport_candidate: Option<Handle<Mobj>>,
+    /// The single player's mobj, when spawned.
+    player_mobj: Option<Handle<Mobj>>,
 }
 
 impl Game {
     /// Builds the level from the WAD set and starts fresh state.
+    ///
+    /// Port of `P_SpawnMapThing` (staged): player starts and teleport
+    /// destinations spawn as mobjs now; monsters and items arrive with
+    /// their behaviour ports.
     pub fn load_level(set: &WadSet, map: &str) -> Result<Game, LevelError> {
         let level = build_level(set, map)?;
-        Ok(Game {
-            sector_thing_heads: vec![None; level.sectors.len()],
-            block_thing_heads: vec![
-                None;
-                (level.blockmap.columns as usize)
-                    * (level.blockmap.rows as usize)
-            ],
+        let sector_count = level.sectors.len();
+        let block_count = (level.blockmap.columns as usize) * (level.blockmap.rows as usize);
+        let mut game = Game {
+            sector_thing_heads: vec![None; sector_count],
+            block_thing_heads: vec![None; block_count],
             level,
             state: GameState {
                 tick: 0,
                 rng: Rng::new(),
+                exit_level: false,
             },
             mobjs: Arena::new(),
+            thinkers: Arena::new(),
+            sector_specialdata: vec![None; sector_count],
             pending_line_crosses: Vec::new(),
-        })
+            teleport_candidate: None,
+            player_mobj: None,
+        };
+        // Map things: player starts and teleport destinations.
+        let things = game.level.things.clone();
+        for thing in &things {
+            let x = Fixed((i32::from(thing.x)) << 16);
+            let y = Fixed((i32::from(thing.y)) << 16);
+            let angle = Angle((u32::from(thing.angle)) << 16);
+            match thing.thing_type {
+                1 => {
+                    // MT_PLAYER start.
+                    let handle = game.spawn_mobj(
+                        x,
+                        y,
+                        angle,
+                        MobjSpawn {
+                            radius: Fixed(16 * FRACUNIT),
+                            height: Fixed(56 * FRACUNIT),
+                            flags: MFlags(MFlags::SOLID | MFlags::SHOOTABLE),
+                            ..MobjSpawn::default()
+                        },
+                    );
+                    game.mobj_mut(handle).unwrap().player = true;
+                    game.player_mobj = Some(handle);
+                }
+                14 => {
+                    // MT_TELEPORTMAN: the teleport destination.
+                    let handle = game.spawn_mobj(
+                        x,
+                        y,
+                        angle,
+                        MobjSpawn {
+                            radius: Fixed(20 * FRACUNIT),
+                            height: Fixed(16 * FRACUNIT),
+                            flags: MFlags(0),
+                            ..MobjSpawn::default()
+                        },
+                    );
+                    game.mobj_mut(handle).unwrap().type_id = MT_TELEPORTMAN;
+                }
+                _ => {}
+            }
+        }
+        Ok(game)
     }
 
     /// Spawns a mobj; port of `P_SpawnMobj`'s placement: z comes from the
@@ -127,6 +263,7 @@ impl Game {
             mom_x: Fixed(0),
             mom_y: Fixed(0),
             mom_z: Fixed(0),
+            type_id: 0,
             player: false,
             subsector,
             sector: 0,
@@ -269,27 +406,553 @@ impl Game {
         self.mobjs.len()
     }
 
+    /// Whether the S1 exit special has fired; reading consumes the flag
+    /// (`G_ExitLevel` is one-shot).
+    pub fn exit_requested(&mut self) -> bool {
+        std::mem::take(&mut self.state.exit_level)
+    }
+
+    /// The single player's mobj, when the map has a player start.
+    pub fn player_mobj(&self) -> Option<Handle<Mobj>> {
+        self.player_mobj
+    }
+
     /// The tick counter since level start.
     pub fn tick_count(&self) -> u32 {
         self.state.tick
     }
     /// Advances the world one tick, consuming one command per player.
     ///
-    /// In M2 there are no thinkers yet, so the tick advances the counter
-    /// and leaves the commands unused (documented; M3 wires them into
-    /// `G_Ticker`'s player think path). The RNG is gameplay state: any
-    /// gameplay randomness consumed inside a tick is part of the
-    /// serialised state, keeping runs reproducible.
+    /// Port of `G_Ticker`'s per-level work (staged): thinkers tick in slot
+    /// order with removals applied after the pass (the determinism
+    /// contract), then queued line crosses dispatch.
     pub fn tick(&mut self, commands: &[TickCommand]) {
-        let _ = commands; // wired into the simulation in M3
+        let _ = commands; // player think wiring arrives with p_user.c
+        // Thinkers: iterate live slots in order; removals after the pass.
+        let mut remove_slots = Vec::new();
+        let mut spawn_requests = Vec::new();
+        for slot in 0..self.thinkers.slots_len() {
+            if !self.thinkers.slot_is_live(slot) {
+                continue;
+            }
+            let handle: Handle<Thinker> =
+                Handle::from_parts(slot as u32, self.thinkers.slot_generation(slot));
+            match self.thinkers.slot_value(slot).cloned() {
+                Some(Thinker::Door(door)) => match self.think_door(&door) {
+                    Ok(()) => {}
+                    Err(updated) => spawn_requests.push((handle, Thinker::Door(updated))),
+                },
+                Some(Thinker::Plat(plat)) => match self.think_plat(&plat) {
+                    Ok(()) => {}
+                    Err(()) => remove_slots.push(slot),
+                },
+                None => {}
+            }
+        }
+        // Removals after the pass (arena contract).
+        for slot in remove_slots {
+            let handle = Handle::from_parts(slot as u32, self.thinkers.slot_generation(slot));
+            let thinker = self.thinkers.remove(handle).expect("live thinker");
+            self.sector_specialdata[thinker.sector() as usize] = None;
+        }
+        // Line crosses dispatch (W1 types).
+        for (line_index, old_side, mover) in self.take_pending_line_crosses() {
+            self.cross_special_line(line_index, old_side, mover);
+        }
         self.state.tick = self.state.tick.wrapping_add(1);
+    }
+
+    /// Port of `T_MovePlane` (both the floor and ceiling cases).
+    pub fn move_plane(
+        &mut self,
+        sector: u16,
+        speed: Fixed,
+        dest: Fixed,
+        crush: bool,
+        floor_or_ceiling: u8,
+        direction: i32,
+    ) -> MoveResult {
+        let current = match floor_or_ceiling {
+            0 => self.level.sectors[sector as usize].floor_height,
+            _ => self.level.sectors[sector as usize].ceiling_height,
+        };
+        let blocked = |game: &Self, new_height: Fixed| -> bool {
+            // Simplified `P_ChangeSector`: any solid mobj in the sector
+            // that would end up stuck blocks the move (crush cases aside).
+            // Deviation: recorded in DEVIATIONS.md.
+            for (_, mobj) in game.mobjs.iter() {
+                if !mobj.flags.any(MFlags::SOLID) || mobj.subsector == u16::MAX {
+                    continue;
+                }
+                if mobj.sector != sector {
+                    continue;
+                }
+                match floor_or_ceiling {
+                    0 => {
+                        if new_height.0 > mobj.z.0 && new_height.0 < mobj.z.0 + mobj.height.0 {
+                            return true;
+                        }
+                    }
+                    _ => {
+                        if new_height.0 < mobj.z.0 + mobj.height.0 && new_height.0 > mobj.z.0 {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        };
+        match (floor_or_ceiling, direction) {
+            (0, -1) => {
+                if current.0.wrapping_sub(speed.0) < dest.0 {
+                    self.level.sectors[sector as usize].floor_height = dest;
+                    return MoveResult::PastDest;
+                }
+                self.level.sectors[sector as usize].floor_height = current - speed;
+                if blocked(self, self.level.sectors[sector as usize].floor_height) {
+                    self.level.sectors[sector as usize].floor_height = current;
+                    return MoveResult::Crushed;
+                }
+                MoveResult::Ok
+            }
+            (0, 1) => {
+                if current.0.wrapping_add(speed.0) > dest.0 {
+                    self.level.sectors[sector as usize].floor_height = dest;
+                    return MoveResult::PastDest;
+                }
+                self.level.sectors[sector as usize].floor_height = current + speed;
+                if blocked(self, self.level.sectors[sector as usize].floor_height) {
+                    self.level.sectors[sector as usize].floor_height = current;
+                    return MoveResult::Crushed;
+                }
+                MoveResult::Ok
+            }
+            (1, -1) => {
+                if current.0.wrapping_sub(speed.0) < dest.0 {
+                    self.level.sectors[sector as usize].ceiling_height = dest;
+                    return MoveResult::PastDest;
+                }
+                self.level.sectors[sector as usize].ceiling_height = current - speed;
+                if blocked(self, self.level.sectors[sector as usize].ceiling_height) {
+                    self.level.sectors[sector as usize].ceiling_height = current;
+                    return MoveResult::Crushed;
+                }
+                MoveResult::Ok
+            }
+            _ => {
+                if current.0.wrapping_add(speed.0) > dest.0 {
+                    self.level.sectors[sector as usize].ceiling_height = dest;
+                    return MoveResult::PastDest;
+                }
+                self.level.sectors[sector as usize].ceiling_height = current + speed;
+                if blocked(self, self.level.sectors[sector as usize].ceiling_height) {
+                    self.level.sectors[sector as usize].ceiling_height = current;
+                    if crush {
+                        return MoveResult::Crushed;
+                    }
+                    return MoveResult::Crushed;
+                }
+                MoveResult::Ok
+            }
+        }
+    }
+
+    /// Port of `T_VerticalDoor`'s per-tick work. `Err(updated)` returns the
+    /// new state when the door closed and the thinker must be removed.
+    fn think_door(&mut self, door: &DoorThinker) -> Result<(), DoorThinker> {
+        let mut door = door.clone();
+        match door.direction {
+            0 => {
+                door.top_countdown = door.top_countdown.wrapping_sub(1);
+                if door.top_countdown == 0 {
+                    // Vanilla: `if (!--door->topcountdown)`.
+                    door.direction = -1;
+                }
+                self.write_thinker_door(&door);
+                Ok(())
+            }
+            1 => {
+                let res = self.move_plane(door.sector, door.speed, door.top_height, false, 1, 1);
+                if res == MoveResult::PastDest {
+                    match door.kind {
+                        DoorKind::Normal => {
+                            door.direction = 0;
+                            door.top_countdown = door.top_wait;
+                            self.write_thinker_door(&door);
+                            Ok(())
+                        }
+                        DoorKind::Open => {
+                            // Open doors stay: remove the thinker.
+                            Err(door)
+                        }
+                    }
+                } else {
+                    self.write_thinker_door(&door);
+                    Ok(())
+                }
+            }
+            _ => {
+                let res = self.move_plane(
+                    door.sector,
+                    door.speed,
+                    self.level.sectors[door.sector as usize].floor_height,
+                    false,
+                    1,
+                    -1,
+                );
+                if res == MoveResult::PastDest {
+                    // Closed: remove the thinker (vld_normal/vld_close).
+                    Err(door)
+                } else {
+                    self.write_thinker_door(&door);
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    fn write_thinker_door(&mut self, door: &DoorThinker) {
+        for slot in 0..self.thinkers.slots_len() {
+            if self.thinkers.slot_is_live(slot)
+                && let Some(Thinker::Door(existing)) = self.thinkers.slot_value(slot)
+                && existing.sector == door.sector
+            {
+                let handle = Handle::from_parts(slot as u32, self.thinkers.slot_generation(slot));
+                self.thinkers
+                    .get_mut(handle)
+                    .unwrap()
+                    .clone_from(&Thinker::Door(door.clone()));
+                return;
+            }
+        }
+    }
+
+    /// Port of `T_PlatRaise`'s per-tick work; `Err(())` removes the thinker
+    /// (the lift reached the top).
+    fn think_plat(&mut self, plat: &PlatThinker) -> Result<(), ()> {
+        let mut plat = plat.clone();
+        match plat.status {
+            PlatStatus::Down => {
+                let res = self.move_plane(plat.sector, plat.speed, plat.low, plat.crush, 0, -1);
+                if res == MoveResult::PastDest {
+                    plat.count = plat.wait;
+                    plat.status = PlatStatus::Waiting;
+                    self.write_thinker_plat(&plat);
+                }
+                Ok(())
+            }
+            PlatStatus::Waiting => {
+                plat.count = plat.count.wrapping_sub(1);
+                if plat.count == 0 {
+                    if self.level.sectors[plat.sector as usize].floor_height == plat.low {
+                        plat.status = PlatStatus::Up;
+                    } else {
+                        plat.status = PlatStatus::Down;
+                    }
+                }
+                // The countdown is state: persist every tick.
+                self.write_thinker_plat(&plat);
+                Ok(())
+            }
+            PlatStatus::Up => {
+                let res = self.move_plane(plat.sector, plat.speed, plat.high, plat.crush, 0, 1);
+                if res == MoveResult::PastDest {
+                    // downWaitUpStay removes itself at the top.
+                    Err(())
+                } else {
+                    self.write_thinker_plat(&plat);
+                    Ok(())
+                }
+            }
+            PlatStatus::InStasis => Ok(()),
+        }
+    }
+
+    fn write_thinker_plat(&mut self, plat: &PlatThinker) {
+        for slot in 0..self.thinkers.slots_len() {
+            if self.thinkers.slot_is_live(slot)
+                && let Some(Thinker::Plat(existing)) = self.thinkers.slot_value(slot)
+                && existing.sector == plat.sector
+            {
+                let handle = Handle::from_parts(slot as u32, self.thinkers.slot_generation(slot));
+                self.thinkers
+                    .get_mut(handle)
+                    .unwrap()
+                    .clone_from(&Thinker::Plat(plat.clone()));
+                return;
+            }
+        }
+    }
+
+    /// Port of `EV_DoDoor` (vld_normal / vld_open paths used by the
+    /// fixtures). Returns whether a door was started.
+    pub fn ev_do_door(&mut self, line: u16, kind: DoorKind) -> bool {
+        let line = &self.level.lines[line as usize];
+        let Some(back) = line.back_sector else {
+            return false; // DR specials on one-sided lines are an error upstream
+        };
+        let sector = back as usize;
+        // Retrigger handling (DR: closing goes back up; open doors have no
+        // thinker once fully open).
+        if let Some(handle) = self.sector_specialdata[sector]
+            && let Some(Thinker::Door(door)) = self.thinkers.get(handle).cloned()
+            && door.direction == -1
+        {
+            let mut door = door;
+            door.direction = 1;
+            self.write_thinker_door(&door);
+            return false;
+        }
+        if self.sector_specialdata[sector].is_some() {
+            return false;
+        }
+        let top_height =
+            self.level.find_lowest_ceiling_surrounding(sector as u16) - Fixed(4 * FRACUNIT);
+        let direction = match kind {
+            DoorKind::Normal => 1,
+            DoorKind::Open => 1,
+        };
+        let handle = self.thinkers.insert(Thinker::Door(DoorThinker {
+            kind,
+            sector: sector as u16,
+            direction,
+            speed: VDOOR_SPEED,
+            top_wait: VDOOR_WAIT,
+            top_countdown: 0,
+            top_height,
+        }));
+        self.sector_specialdata[sector] = Some(handle);
+        true
+    }
+
+    /// Port of `EV_VerticalDoor`'s manual path (special 1): the door
+    /// sector is on the side opposite the user (`sides[sidenum[side^1]]`).
+    pub fn ev_vertical_door(&mut self, line: u16, side: u32) {
+        let line = &self.level.lines[line as usize];
+        let sector = if side == 0 {
+            match line.back_sector {
+                Some(sector) => sector,
+                None => return, // one-sided: I_Error upstream
+            }
+        } else {
+            line.front_sector
+        } as usize;
+        if let Some(handle) = self.sector_specialdata[sector]
+            && let Some(Thinker::Door(door)) = self.thinkers.get(handle).cloned()
+        {
+            if door.direction == -1 {
+                let mut door = door;
+                door.direction = 1; // go back up
+                self.write_thinker_door(&door);
+            }
+            return; // bad guys never close doors; players retrigger
+        }
+        let top_height =
+            self.level.find_lowest_ceiling_surrounding(sector as u16) - Fixed(4 * FRACUNIT);
+        let handle = self.thinkers.insert(Thinker::Door(DoorThinker {
+            kind: DoorKind::Normal,
+            sector: sector as u16,
+            direction: 1,
+            speed: VDOOR_SPEED,
+            top_wait: VDOOR_WAIT,
+            top_countdown: 0,
+            top_height,
+        }));
+        self.sector_specialdata[sector] = Some(handle);
+    }
+
+    /// Port of `EV_Teleport` (special 39, W1, front side only).
+    pub fn ev_teleport(&mut self, line: u16, old_side: u32, mover: Handle<Mobj>) -> bool {
+        let line = &self.level.lines[line as usize];
+        if old_side == 1 {
+            return false; // side == 1 rejects, exactly upstream
+        }
+        let tag = line.tag;
+        // Find the teleport destination thing (MT_TELEPORTMAN) whose
+        // sector carries the line's tag.
+        let mut dest: Option<(Fixed, Fixed)> = None;
+        for (_, mobj) in self.mobjs.iter() {
+            if mobj.type_id != MT_TELEPORTMAN {
+                continue;
+            }
+            let sector = self.level.ssector_sectors[mobj.subsector as usize];
+            if self.level.sectors[sector as usize].tag == tag {
+                dest = Some((mobj.x, mobj.y));
+                break;
+            }
+        }
+        let Some((dest_x, dest_y)) = dest else {
+            return false;
+        };
+        let old = *self.mobjs.get(mover).unwrap();
+        let _ = old;
+        // P_TeleportMove: check, unset, place, set.
+        let (can, check) = self.check_position(mover, dest_x, dest_y);
+        if !can {
+            return false;
+        }
+        self.unset_thing_position(mover);
+        {
+            let mobj = self.mobjs.get_mut(mover).unwrap();
+            mobj.floor_z = check.floor_z;
+            mobj.ceiling_z = check.ceiling_z;
+            mobj.x = dest_x;
+            mobj.y = dest_y;
+            mobj.z = check.floor_z;
+        }
+        self.set_thing_position(mover);
+        true
+    }
+
+    /// Port of `P_UseSpecialLine` (the specials the fixtures exercise).
+    pub fn use_special_line(&mut self, _mobj: Handle<Mobj>, line_index: u16, side: u32) -> bool {
+        let special = self.level.lines[line_index as usize].special;
+        match special {
+            1 => {
+                self.ev_vertical_door(line_index, side);
+                true
+            }
+            11 => {
+                // P_ChangeSwitchTexture lands with the UI/textures; the
+                // functional part is the exit.
+                self.state.exit_level = true;
+                true
+            }
+            62 => {
+                self.ev_do_lift(line_index);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Port of `EV_DoPlat(downWaitUpStay)` (special 62, SR).
+    pub fn ev_do_lift(&mut self, line: u16) -> bool {
+        let line = &self.level.lines[line as usize];
+        let tag = line.tag;
+        for sector in 0..self.level.sectors.len() {
+            if self.level.sectors[sector].tag != tag {
+                continue;
+            }
+            if self.sector_specialdata[sector].is_some() {
+                continue;
+            }
+            let low = self
+                .level
+                .find_lowest_floor_surrounding(sector as u16)
+                .min(self.level.sectors[sector].floor_height);
+            let high = self.level.sectors[sector].floor_height;
+            let handle = self.thinkers.insert(Thinker::Plat(PlatThinker {
+                sector: sector as u16,
+                speed: LIFT_SPEED,
+                low,
+                high,
+                wait: LIFT_WAIT,
+                count: 0,
+                status: PlatStatus::Down,
+                crush: false,
+            }));
+            self.sector_specialdata[sector] = Some(handle);
+            return true;
+        }
+        false
+    }
+
+    /// Port of `P_CrossSpecialLine` (the specials the fixtures exercise).
+    pub fn cross_special_line(&mut self, line: u16, old_side: u32, mover: Handle<Mobj>) {
+        let special = self.level.lines[line as usize].special;
+        match special {
+            39 => {
+                self.ev_teleport(line, old_side, mover);
+                self.level.lines[line as usize].special = 0; // W1
+            }
+            11 => {
+                self.state.exit_level = true;
+                self.level.lines[line as usize].special = 0;
+            }
+            _ => {}
+        }
+    }
+
+    /// Port of `P_UseLines`' target selection: the nearest line within
+    /// `USERANGE` whose intercept falls inside the segment, then
+    /// `P_UseSpecialLine`. (Linear scan instead of `P_PathTraverse`'s
+    /// blockmap walk; deviation recorded in DEVIATIONS.md.)
+    pub fn use_lines(&mut self, mobj: Handle<Mobj>) {
+        const USERANGE: i32 = 64 * FRACUNIT;
+        let thing = *self.mobjs.get(mobj).expect("live mobj");
+        let angle = thing.angle;
+        // Trace direction from the fine tables, like P_PathTraverse.
+        let fine = angle.0 >> crate::tables::ANGLE_TO_FINE_SHIFT;
+        let dx = crate::tables::finecosine()[fine as usize];
+        let dy = crate::tables::finesine()[fine as usize];
+        let trace = crate::level::DivLine {
+            x: thing.x,
+            y: thing.y,
+            dx: Fixed(dx),
+            dy: Fixed(dy),
+        };
+        let mut best: Option<(u16, Fixed)> = None;
+        for (line_index, line) in self.level.lines.iter().enumerate() {
+            // Reject lines whose bbox is farther than USERANGE from the
+            // origin on either axis.
+            if (line.bbox[0].0 - thing.x.0).abs() > USERANGE
+                && (line.bbox[1].0 - thing.x.0).abs() > USERANGE
+            {
+                continue;
+            }
+            let line_dl = crate::level::DivLine {
+                x: self.level.vertexes[line.v1 as usize].0,
+                y: self.level.vertexes[line.v1 as usize].1,
+                dx: line.dx,
+                dy: line.dy,
+            };
+            let frac = crate::level::intercept_vector(&trace, &line_dl);
+            if frac.0 <= 0 || frac.0 > USERANGE {
+                continue;
+            }
+            // The intercept must lie within the line segment.
+            let hit_x = thing.x.0 + (((dx as i64) * (frac.0 as i64)) >> 16) as i32;
+            let hit_y = thing.y.0 + (((dy as i64) * (frac.0 as i64)) >> 16) as i32;
+            let v1 = self.level.vertexes[line.v1 as usize];
+            let v2 = self.level.vertexes[line.v2 as usize];
+            // Segment containment in 64-bit: fixed-point coordinates are
+            // large enough to overflow i32 products.
+            let along = i64::from(hit_x - v1.0.0) * i64::from(v2.0.0 - v1.0.0)
+                + i64::from(hit_y - v1.1.0) * i64::from(v2.1.0 - v1.1.0);
+            if along < 0 {
+                continue;
+            }
+            let length_sq = i64::from(v2.0.0 - v1.0.0) * i64::from(v2.0.0 - v1.0.0)
+                + i64::from(v2.1.0 - v1.1.0) * i64::from(v2.1.0 - v1.1.0);
+            if along > length_sq {
+                continue;
+            }
+            if best
+                .map(|(_, best_frac)| frac.0 < best_frac.0)
+                .unwrap_or(true)
+            {
+                best = Some((line_index as u16, frac));
+            }
+        }
+        if let Some((line_index, _)) = best {
+            let line = &self.level.lines[line_index as usize];
+            // PTR_UseTraverse: the side is where the user stands.
+            let side = crate::level::point_on_line_side(thing.x, thing.y, line);
+            self.use_special_line(mobj, line_index, side);
+        }
     }
 
     /// Pending line crosses, port of the immediate `P_CrossSpecialLine`
     /// dispatch: `(linedef index, old side)`. Drains the queue; the
     /// specials system consumes it.
-    pub fn take_pending_line_crosses(&mut self) -> Vec<(u16, u32)> {
+    pub fn take_pending_line_crosses(&mut self) -> Vec<(u16, u32, Handle<Mobj>)> {
         std::mem::take(&mut self.pending_line_crosses)
+    }
+
+    /// Mutable access to a live mobj.
+    pub fn mobj_mut(&mut self, handle: Handle<Mobj>) -> Option<&mut Mobj> {
+        self.mobjs.get_mut(handle)
     }
 
     /// Port of `P_CheckPosition`: can the mobj stand at (x, y)?
@@ -461,7 +1124,7 @@ impl Game {
                 if side != oldside {
                     // Vanilla dispatches P_CrossSpecialLine here; queued
                     // until the specials system lands.
-                    self.pending_line_crosses.push((*linedef, oldside));
+                    self.pending_line_crosses.push((*linedef, oldside, handle));
                 }
             }
         }
@@ -505,6 +1168,7 @@ impl Game {
                 out.extend_from_slice(&mobj.subsector.to_le_bytes());
                 out.extend_from_slice(&mobj.sector.to_le_bytes());
                 out.push(u8::from(mobj.player));
+                out.extend_from_slice(&mobj.type_id.to_le_bytes());
                 write_opt_u32(out, mobj.block);
                 write_opt_handle(out, mobj.snext);
                 write_opt_handle(out, mobj.sprev);
@@ -551,7 +1215,7 @@ impl Game {
                 self.mobjs.restore_slot(slot, generation, None);
                 continue;
             }
-            if pos + 53 > data.len() {
+            if pos + 55 > data.len() {
                 return Err(SaveError::Truncated);
             }
             let read_u32 = |p: usize| u32::from_le_bytes(data[p..p + 4].try_into().expect("4"));
@@ -572,13 +1236,14 @@ impl Game {
                 subsector: u16::from_le_bytes([data[pos + 48], data[pos + 49]]),
                 player: data[pos + 52] != 0,
                 sector: u16::from_le_bytes([data[pos + 50], data[pos + 51]]),
+                type_id: u16::from_le_bytes([data[pos + 53], data[pos + 54]]),
                 snext: None,
                 sprev: None,
                 block: None,
                 bnext: None,
                 bprev: None,
             };
-            pos += 53;
+            pos += 55;
             let block = read_opt_u32(data, &mut pos)?;
             let snext = read_opt_handle(data, &mut pos)?;
             let sprev = read_opt_handle(data, &mut pos)?;
