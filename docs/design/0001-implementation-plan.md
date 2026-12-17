@@ -795,3 +795,13 @@ New, raised by this plan:
   lines (destination-block checks only), solid blocking is measured
   centre-to-centre, and a cross fires only when a landing still straddles
   the line with the side flipped.
+- 2026-12-17 — cycle 33: the specials engine — `Thinker` enum (Door, Plat)
+  in its own arena with the tick contract (slot order, removals after the
+  pass), `T_MovePlane` port with the simplified `P_ChangeSector`
+  crush check, `EV_VerticalDoor` (the door sector is the side opposite the
+  user), `EV_DoPlat(downWaitUpStay)` (lift fixture now starts raised at
+  64), `EV_Teleport` (front-side-only rule), the S1 exit flag, `P_UseLines`
+  (ray via fine tables, nearest intercept, 64-bit segment containment),
+  and the countdown persistence bug (Waiting state never wrote its
+  decrement) caught by the lift test. Dispatch: use-triggered 1/11/62,
+  cross-triggered 39 via the queue.
