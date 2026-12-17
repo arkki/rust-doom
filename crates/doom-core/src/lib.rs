@@ -14,5 +14,6 @@ pub mod arena;
 pub mod fixed;
 pub mod input;
 pub mod keys;
+pub mod level;
 pub mod rng;
 pub mod tables;

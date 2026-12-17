@@ -191,9 +191,9 @@ fn build_map(spec: &MapSpec) -> Vec<(&'static str, Vec<u8>)> {
         })
         .collect();
 
-    // REJECT: ceil(sectors^2 / 8) zero bytes.
+    // REJECT: ceil(sectors^2 / 8) zero bytes, the vanilla formula.
     let n = sectors.len();
-    let reject = vec![0u8; n * n.div_ceil(8)];
+    let reject = vec![0u8; (n * n).div_ceil(8)];
 
     // BLOCKMAP: 256x256 blocks covering all linedef bounding boxes.
     let min_x = linedefs.iter().map(|l| l.0.0.min(l.1.0)).min().unwrap_or(0);
