@@ -702,3 +702,12 @@ New, raised by this plan:
   deviation governance added to the execution protocol (§1 rule 8). The
   M2-level code changes (lump-name `[u8; 8]` freeze, map-parser fuzz
   extension) are TDD cycles in the current milestone.
+- 2026-12-17 — M2 cycles 21–22 (proposals 2.5 and 2.6 executed): lump
+  names now stored as raw `[u8; 8]` with case-insensitive lookup
+  (`name_eq`, lossy `name_str`, ergonomic `&str` lookup kept); the fuzz
+  harness extended to corrupt map and resource lump payloads and drive
+  every parser — it **caught a real bug before commit**: untrusted counts
+  (`patch_count` negative, `PNAMES` count oversized) pre-allocated huge
+  buffers and panicked; all `Vec::with_capacity` calls on untrusted data
+  are now bounded by the feasible maximum, with over-claims failing as
+  `UnexpectedEof`.
