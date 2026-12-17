@@ -541,7 +541,8 @@ subsystem on std. This strengthens, and does not change, the ADR 0001
 licence rules (decision 12).
 
 Detailed external-project reviews (guidance only, no code copied) live in
-`docs/reviews/`: [room4doom](../reviews/0001-room4doom-comparison.md).
+`docs/reviews/`: [room4doom](../reviews/0001-room4doom-comparison.md),
+[Doom2Rust](../reviews/0002-doom2rust-comparison.md).
 
 Carried from ADR 0001 (not restated here unless new light was shed):
 
