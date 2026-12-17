@@ -519,4 +519,12 @@ impl WadSet {
             name: name.to_string(),
         })
     }
+
+    /// Returns the payload of the first lump matching an eight-byte name,
+    /// the form texture and patch references use.
+    pub fn lump_data_by_name(&self, name: &[u8; 8]) -> Result<&[u8], WadError> {
+        let text = String::from_utf8_lossy(name);
+        let end = text.find('\0').unwrap_or(text.len());
+        self.lump_data(&text[..end])
+    }
 }

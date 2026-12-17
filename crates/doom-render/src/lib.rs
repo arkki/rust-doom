@@ -6,8 +6,10 @@
 #![forbid(unsafe_code)]
 
 pub mod frame;
+pub mod render;
 
 pub use frame::{Frame, Palette};
+pub use render::{Textures, View, render};
 
 /// Palette parse failures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
