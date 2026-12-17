@@ -67,16 +67,104 @@ impl fmt::Display for LevelError {
 impl std::error::Error for LevelError {}
 
 /// One linedef: vertex indices into `Level::vertexes`, sidedef indices into
-/// `Level::sides`.
+/// `Level::sides`. `dx`/`dy`, the slope type and the bounding box are the
+/// computed fields of `P_LoadLineDefs`; `v1_pos` is the first vertex
+/// position for the point-side functions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Line {
     pub v1: u16,
     pub v2: u16,
+    pub dx: Fixed,
+    pub dy: Fixed,
+    pub slope_type: SlopeType,
+    /// Box order follows the original: BOXLEFT, BOXRIGHT, BOXBOTTOM, BOXTOP.
+    pub bbox: [Fixed; 4],
     pub flags: u16,
     pub special: u16,
     pub tag: u16,
-    pub side_right: Option<u16>,
-    pub side_left: Option<u16>,
+    pub front_sector: u16,
+    pub back_sector: Option<u16>,
+    /// Position of vertex `v1` (the line's origin for side tests).
+    pub v1_pos: (Fixed, Fixed),
+}
+
+/// The four slope classes of `P_LoadLineDefs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlopeType {
+    Horizontal,
+    Vertical,
+    Positive,
+    Negative,
+}
+
+pub const BOX_LEFT: usize = 0;
+pub const BOX_RIGHT: usize = 1;
+pub const BOX_BOTTOM: usize = 2;
+pub const BOX_TOP: usize = 3;
+
+/// Port of `P_PointOnLineSide`: 0 = front side, 1 = back side.
+pub fn point_on_line_side(x: Fixed, y: Fixed, line: &Line) -> u32 {
+    if line.dx.0 == 0 {
+        if x.0 <= line.v1_pos.0.0 {
+            return (line.dy.0 > 0) as u32;
+        }
+        return (line.dy.0 < 0) as u32;
+    }
+    if line.dy.0 == 0 {
+        if y.0 <= line.v1_pos.1.0 {
+            return (line.dx.0 < 0) as u32;
+        }
+        return (line.dx.0 > 0) as u32;
+    }
+    let dx = x - line.v1_pos.0;
+    let dy = y - line.v1_pos.1;
+    let left = (line.dy >> 8) * dx;
+    let right = dy * (line.dx >> 8);
+    if right.0 < left.0 {
+        return 0; // front side
+    }
+    1 // back side
+}
+
+/// Port of `P_PointOnDivlineSide`, including the sign-check branch that the
+/// original uses to dodge overflow.
+pub fn point_on_divline_side(x: Fixed, y: Fixed, line: &DivLine) -> u32 {
+    if line.dx.0 == 0 {
+        if x.0 <= line.x.0 {
+            return (line.dy.0 > 0) as u32;
+        }
+        return (line.dy.0 < 0) as u32;
+    }
+    if line.dy.0 == 0 {
+        if y.0 <= line.y.0 {
+            return (line.dx.0 < 0) as u32;
+        }
+        return (line.dx.0 > 0) as u32;
+    }
+    let dx = x - line.x;
+    let dy = y - line.y;
+    if ((line.dy.0 ^ line.dx.0 ^ dx.0 ^ dy.0) & 0x8000_0000u32 as i32) != 0 {
+        if (line.dy.0 ^ dx.0) & 0x8000_0000u32 as i32 != 0 {
+            return 1; // left is negative
+        }
+        return 0;
+    }
+    let left = (line.dy >> 8) * dx;
+    let right = dy * (line.dx >> 8);
+    if right.0 < left.0 {
+        return 0;
+    }
+    1
+}
+
+/// Port of `divline_t`: an infinite line through (x, y) with direction
+/// (dx, dy).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DivLine {
+    pub x: Fixed,
+    pub y: Fixed,
+    pub dx: Fixed,
+    pub dy: Fixed,
 }
 
 /// One sidedef; offsets are `Fixed` per `p_setup.c`.
@@ -210,7 +298,21 @@ pub fn build_level(set: &WadSet, map: &str) -> Result<Level, LevelError> {
         .map(|v| (fixed_from_i16(v.x), fixed_from_i16(v.y)))
         .collect();
 
-    // Linedefs with index validation.
+    // Sidedefs (built before lines: P_LoadLineDefs resolves sectors).
+    let sides: Vec<Side> = sidedefs
+        .iter()
+        .map(|s| Side {
+            texture_offset: fixed_from_i16(s.x_offset),
+            row_offset: fixed_from_i16(s.y_offset),
+            upper_texture: s.upper_texture,
+            lower_texture: s.lower_texture,
+            middle_texture: s.middle_texture,
+            sector: s.sector,
+        })
+        .collect();
+
+    // Linedefs with index validation and the computed fields of
+    // P_LoadLineDefs: dx/dy, slope type, bounding box, front/back sectors.
     let mut lines = Vec::with_capacity(linedefs.len());
     for (i, line) in linedefs.iter().enumerate() {
         check(line.v1 as usize, vertexes.len(), format!("linedef {i} v1"))?;
@@ -229,29 +331,43 @@ pub fn build_level(set: &WadSet, map: &str) -> Result<Level, LevelError> {
                 format!("linedef {i} left sidedef sector"),
             )?;
         }
+        let v1_pos = vertexes[line.v1 as usize];
+        let v2_pos = vertexes[line.v2 as usize];
+        let dx = v2_pos.0 - v1_pos.0;
+        let dy = v2_pos.1 - v1_pos.1;
+        let slope_type = if dx.0 == 0 {
+            SlopeType::Vertical
+        } else if dy.0 == 0 {
+            SlopeType::Horizontal
+        } else if (dy / dx).0 > 0 {
+            SlopeType::Positive
+        } else {
+            SlopeType::Negative
+        };
+        let bbox = [
+            v1_pos.0.min(v2_pos.0),
+            v1_pos.0.max(v2_pos.0),
+            v1_pos.1.min(v2_pos.1),
+            v1_pos.1.max(v2_pos.1),
+        ];
         lines.push(Line {
             v1: line.v1,
             v2: line.v2,
+            dx,
+            dy,
+            slope_type,
+            bbox,
             flags: line.flags,
             special: line.special,
             tag: line.tag,
-            side_right: line.side_right,
-            side_left: line.side_left,
+            front_sector: line
+                .side_right
+                .map(|s| sides[s as usize].sector)
+                .unwrap_or(0),
+            back_sector: line.side_left.map(|s| sides[s as usize].sector),
+            v1_pos,
         });
     }
-
-    // Sidedefs.
-    let sides: Vec<Side> = sidedefs
-        .iter()
-        .map(|s| Side {
-            texture_offset: fixed_from_i16(s.x_offset),
-            row_offset: fixed_from_i16(s.y_offset),
-            upper_texture: s.upper_texture,
-            lower_texture: s.lower_texture,
-            middle_texture: s.middle_texture,
-            sector: s.sector,
-        })
-        .collect();
 
     // Sectors.
     let built_sectors: Vec<Sector> = sectors

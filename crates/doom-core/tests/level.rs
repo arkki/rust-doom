@@ -34,6 +34,132 @@ fn builds_one_room_with_converted_coordinates() {
 }
 
 #[test]
+fn lines_carry_computed_geometry_from_p_setup() {
+    // P_LoadLineDefs computes dx/dy, the slope type, the bounding box and
+    // the front/back sectors from the vertexes and sidedefs.
+    use doom_core::level::SlopeType;
+    let set = load_fixture("one-room.wad");
+    let level = build_level(&set, "MAP01").expect("builds");
+    // Line 0: the west wall (0,0)->(0,128): dx == 0, vertical, front (right
+    // of north) faces the room's east side, i.e. sector 0; single-sided.
+    let west = level.lines[0];
+    assert_eq!(west.v1, 0);
+    assert_eq!(west.dx, Fixed(0));
+    assert_eq!(west.dy, Fixed(128 * FRACUNIT));
+    assert_eq!(west.slope_type, SlopeType::Vertical);
+    assert_eq!(west.front_sector, 0);
+    assert_eq!(west.back_sector, None);
+    // Line 4: the BSP partition line (128,0)->(128,128) is two-sided.
+    let partition = level.lines[4];
+    assert_eq!(partition.slope_type, SlopeType::Vertical);
+    assert_eq!(partition.front_sector, 0);
+    assert_eq!(partition.back_sector, Some(0));
+    // Line 2: the south wall (256,0)->(0,0): dy == 0, horizontal, dx < 0.
+    let south = level.lines[2];
+    assert_eq!(south.slope_type, SlopeType::Horizontal);
+    assert_eq!(south.dx, Fixed(-256 * FRACUNIT));
+    // Bounding box order is BOXLEFT, BOXRIGHT, BOXBOTTOM, BOXTOP.
+    assert_eq!(
+        south.bbox,
+        [Fixed(0), Fixed(256 * FRACUNIT), Fixed(0), Fixed(0)]
+    );
+}
+
+#[test]
+fn point_on_line_side_matches_the_original() {
+    use doom_core::fixed::Fixed;
+    use doom_core::level::SlopeType;
+    use doom_core::level::{Line, point_on_line_side};
+    // Vertical line at x=100 running north: dx == 0, dy > 0.
+    let north_wall = Line {
+        v1: 0,
+        v2: 0,
+        dx: Fixed(0),
+        dy: Fixed(FRACUNIT * 128),
+        slope_type: SlopeType::Vertical,
+        bbox: [Fixed(0); 4],
+        flags: 0,
+        special: 0,
+        tag: 0,
+        front_sector: 0,
+        back_sector: None,
+        v1_pos: (Fixed(100 * FRACUNIT), Fixed(0)),
+    };
+    // Vanilla: x <= v1.x -> dy > 0 -> 1 (west of a north-pointing line is
+    // its back side); east -> dy < 0 -> 0. Verified against the compiled
+    // original.
+    assert_eq!(
+        point_on_line_side(Fixed(50 * FRACUNIT), Fixed(0), &north_wall),
+        1
+    );
+    assert_eq!(
+        point_on_line_side(Fixed(150 * FRACUNIT), Fixed(0), &north_wall),
+        0
+    );
+    // Horizontal line running west: dy == 0, dx < 0.
+    let west_wall = Line {
+        dx: Fixed(-FRACUNIT * 128),
+        dy: Fixed(0),
+        slope_type: SlopeType::Horizontal,
+        v1_pos: (Fixed(0), Fixed(100 * FRACUNIT)),
+        ..north_wall
+    };
+    // Vanilla: y <= v1.y -> dx < 0 -> 1; else dx > 0 -> 0.
+    assert_eq!(
+        point_on_line_side(Fixed(0), Fixed(50 * FRACUNIT), &west_wall),
+        1
+    );
+    assert_eq!(
+        point_on_line_side(Fixed(0), Fixed(150 * FRACUNIT), &west_wall),
+        0
+    );
+    // Diagonal with positive slope (dx > 0, dy > 0): cross products decide.
+    let diagonal = Line {
+        dx: Fixed(FRACUNIT * 100),
+        dy: Fixed(FRACUNIT * 100),
+        slope_type: SlopeType::Positive,
+        v1_pos: (Fixed(0), Fixed(0)),
+        ..north_wall
+    };
+    // Below-right of the line: front side (0).
+    assert_eq!(
+        point_on_line_side(Fixed(FRACUNIT * 100), Fixed(-FRACUNIT * 10), &diagonal),
+        0
+    );
+    // Above-left: back side (1).
+    assert_eq!(
+        point_on_line_side(Fixed(-FRACUNIT * 10), Fixed(FRACUNIT * 100), &diagonal),
+        1
+    );
+}
+
+#[test]
+fn point_on_divline_side_handles_degenerate_lines() {
+    use doom_core::fixed::Fixed;
+    use doom_core::level::{DivLine, point_on_divline_side};
+    let mut dl = DivLine {
+        x: Fixed(100 * FRACUNIT),
+        y: Fixed(0),
+        dx: Fixed(0),
+        dy: Fixed(FRACUNIT * 128),
+    };
+    // Verified against the compiled original: west of the north-pointing
+    // line is side 1, east is side 0.
+    assert_eq!(
+        point_on_divline_side(Fixed(50 * FRACUNIT), Fixed(0), &dl),
+        1
+    );
+    assert_eq!(
+        point_on_divline_side(Fixed(150 * FRACUNIT), Fixed(0), &dl),
+        0
+    );
+    // Degenerate: dx == dy == 0 falls in the first branch (dy is not > 0).
+    dl.dx = Fixed(0);
+    dl.dy = Fixed(0);
+    assert_eq!(point_on_divline_side(Fixed(0), Fixed(0), &dl), 0);
+}
+
+#[test]
 fn builds_the_door_fixture_with_three_sectors() {
     let set = load_fixture("door.wad");
     let level = build_level(&set, "MAP01").expect("door builds");

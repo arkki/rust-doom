@@ -53,6 +53,14 @@ impl Mul for Fixed {
     }
 }
 
+impl std::ops::Shr<i32> for Fixed {
+    type Output = Fixed;
+    /// Arithmetic right shift, exactly like the C `>>` on signed values.
+    fn shr(self, bits: i32) -> Fixed {
+        Fixed(self.0 >> bits)
+    }
+}
+
 /// Port of `FixedDiv`: the overflow path returns `i32::MIN` or `i32::MAX`
 /// exactly when the original does; otherwise a 64-bit shift-and-divide
 /// truncating toward zero.
