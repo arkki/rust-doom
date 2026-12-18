@@ -477,6 +477,13 @@ screens, and frame tests with the fixture skin.
    state, and state 10's accelerate advances (`sfx_sgcock`); counters
    start at −1 (the percent draw skips them). Sounds surface as
    `WiEvent`s.
+9. *State driver and banners*: `WiDriver` ports `WI_initShowNextLoc`/
+   `WI_updateShowNextLoc`/`WI_initNoState`/`WI_updateNoState`
+   (`SHOWNEXTLOCDELAY` 4 seconds with the `(cnt & 31) < 20` pointer
+   blink, then `cnt = 10` to `G_WorldDone`; accelerate skips straight
+   to `NoState`, which pins the pointer on); `draw_lf`/`draw_el` port
+   `WI_drawLF`/`WI_drawEL` (banners centered, "finished"/"entering" at
+   `y += 5*height/4`).
 - [ ] Text font rendering (Hu font data) and message overlay
   (`hu_lib`/`hu_stuff` port), headless-safe.
 - [ ] `st_stuff` port: status bar — face, ammo, health, arms, keys, frags —
@@ -979,3 +986,12 @@ New, raised by this plan:
   draw already skips. Remaining intermission: WI_drawLF, the deathmatch
   and coop layouts, background slam and the WI state driver (NoState →
   Next → EndGame).
+- 2026-12-18 — cycle 51 (M5): the intermission state driver and
+  banners — `WiDriver` ports the ShowNextLoc → NoState → G_WorldDone
+  chain (SHOWNEXTLOCDELAY 4s with the snl_pointeron blink, NoState's
+  10-tick wait; accelerate jumps to NoState which pins the pointer on)
+  and `draw_lf`/`draw_el` port WI_drawLF/WI_drawEL (centered banners,
+  finished/entering 5*height/4 below). The intermission screen stack is
+  now: StatsCounter (counts) → WiDriver (transitions) with the draw
+  layer on top; remaining: deathmatch/coop stat layouts, the animated
+  background, and the G_WorldDone side (next level load / endgame).
