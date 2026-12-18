@@ -351,3 +351,53 @@ fn entering_banner_shows_the_next_level() {
     assert_eq!(frame.pixel(110, 10), 73, "the next level name");
     assert_eq!(frame.pixel(110, 2), 0, "entering is narrower");
 }
+
+use doom_ui::wi::{NgPlayer, draw_netgame_stats};
+
+fn coop_players() -> Vec<NgPlayer> {
+    vec![
+        NgPlayer {
+            face: 80,
+            star: Some(81),
+            is_me: true,
+            kills: 80,
+            items: 60,
+            secrets: 50,
+        },
+        NgPlayer {
+            face: 82,
+            star: None,
+            is_me: false,
+            kills: 40,
+            items: 20,
+            secrets: 0,
+        },
+    ]
+}
+
+#[test]
+fn coop_rows_show_face_then_percent_columns() {
+    let mut frame = Frame::new();
+    // dofrags false, face width 10: NG_STATSX = 32 + 5 + 32 = 69.
+    draw_netgame_stats(&mut frame, &font(), &labels(), 10, false, &coop_players());
+    // Labels right-aligned to NG_STATSX + n*NG_SPACINGX (64 apart).
+    assert_eq!(frame.pixel(69 + 64 - 14, 50), labels().kills);
+    assert_eq!(frame.pixel(69 + 128 - 14, 50), labels().items);
+    assert_eq!(frame.pixel(69 + 192 - 14, 50), labels().secret);
+    // Row 0 at NG_STATSY + label height = 57: the star overlays the
+    // face box (drawn after, i == me).
+    assert_eq!(frame.pixel(60, 57), 81, "the star over the face");
+    // Percent column 1 (NG_STATSX + 64 = 133): patch at 123..133,
+    // digits ending at 123.
+    assert_eq!(frame.pixel(128, 67), font().percent, "kills percent");
+    assert_eq!(frame.pixel(118, 67), digit(0), "kills ones");
+    assert_eq!(frame.pixel(108, 67), digit(8), "kills tens");
+    // Column 2 (items, NG_STATSX + 2*64 = 197): patch at 187..197,
+    // digits ending at 187.
+    assert_eq!(frame.pixel(192, 67), font().percent);
+    assert_eq!(frame.pixel(182, 67), digit(0));
+    // Row 1 at y + WI_SPACINGY 33 = 90: the plain face, no star.
+    assert_eq!(frame.pixel(60, 90), 82, "the second face");
+    assert_eq!(frame.pixel(118, 100), digit(0), "kills 40 ones");
+    assert_eq!(frame.pixel(108, 100), digit(4), "kills 40 tens");
+}

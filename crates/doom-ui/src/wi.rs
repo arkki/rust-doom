@@ -366,6 +366,85 @@ pub fn draw_el(frame: &mut Frame, entering: &Banner, next: &Banner) {
     draw_box(frame, next.id, x, y, next.width, next.height);
 }
 
+/// `WI_SPACINGY` from `wi_stuff.c`.
+pub const WI_SPACINGY: i32 = 33;
+/// `NG_STATSY`/`NG_SPACINGX`.
+pub const NG_STATSY: i32 = 50;
+pub const NG_SPACINGX: i32 = 64;
+
+/// One row of the coop stats screen (`WI_drawNetgameStats`'s per-player
+/// column values).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NgPlayer {
+    /// The face patch id (`p[i]`).
+    pub face: u8,
+    /// The star overlay id, drawn over the face when `i == me`
+    /// (`STFST01`); `None` for other players.
+    pub star: Option<u8>,
+    pub is_me: bool,
+    pub kills: i32,
+    pub items: i32,
+    pub secrets: i32,
+}
+
+/// Port of `WI_drawNetgameStats`: labels right-aligned to
+/// `NG_STATSX + n*NG_SPACINGX`, then one row per in-game player —
+/// face (star overlay for `me`), percents at the column minus the
+/// percent width, rows `WI_SPACINGY` apart. `NG_STATSX = 32 +
+/// face_width/2 + 32*!dofrags`; the frags column arrives with its
+/// slice.
+pub fn draw_netgame_stats(
+    frame: &mut Frame,
+    font: &WiFont,
+    labels: &SpLabels,
+    face_width: i32,
+    dofrags: bool,
+    players: &[NgPlayer],
+) {
+    let ng_statsx = 32 + face_width / 2 + if dofrags { 0 } else { 32 };
+    draw_box(
+        frame,
+        labels.kills,
+        ng_statsx + NG_SPACINGX - labels.label_width,
+        NG_STATSY,
+        labels.label_width,
+        labels.label_height,
+    );
+    draw_box(
+        frame,
+        labels.items,
+        ng_statsx + 2 * NG_SPACINGX - labels.label_width,
+        NG_STATSY,
+        labels.label_width,
+        labels.label_height,
+    );
+    draw_box(
+        frame,
+        labels.secret,
+        ng_statsx + 3 * NG_SPACINGX - labels.label_width,
+        NG_STATSY,
+        labels.label_width,
+        labels.label_height,
+    );
+    let mut y = NG_STATSY + labels.label_height as i32;
+    for player in players {
+        let mut x = ng_statsx;
+        draw_box(frame, player.face, x - face_width, y, face_width, 7);
+        if player.is_me
+            && let Some(star) = player.star
+        {
+            draw_box(frame, star, x - face_width, y, face_width, 7);
+        }
+        x += NG_SPACINGX;
+        draw_wi_percent(frame, font, x - 10, y + 10, player.kills);
+        x += NG_SPACINGX;
+        draw_wi_percent(frame, font, x - 10, y + 10, player.items);
+        x += NG_SPACINGX;
+        draw_wi_percent(frame, font, x - 10, y + 10, player.secrets);
+        y += WI_SPACINGY;
+    }
+}
+
 /// Draws a bounded patch box clipped to the frame.
 fn draw_box(frame: &mut Frame, id: u8, x: i32, y: i32, w: i32, h: i64) {
     for dy in 0..h {
