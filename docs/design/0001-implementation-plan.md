@@ -452,6 +452,14 @@ screens, and frame tests with the fixture skin.
    with the vanilla `player_arrow` seven-line set, `AM_rotate` over the
    fine tables (rotation skipped at angle 0, like vanilla), translated
    to the player's map position.
+6. *HUD text*: `HuFont`/`draw_text_line` port `HUlib_drawTextLine`
+   (uppercase, in-range chars draw their patch with the
+   `x + w > SCREENWIDTH` break, spaces and out-of-range chars advance
+   4); `MessageOverlay` ports `HUlib_addMessageToSText` +
+   `HUlib_drawSText` + the `HU_Ticker` timeout (`HU_MSGTIMEOUT`
+   4*TICRATE, `HU_MSGHEIGHT` 1-line ring, newest first at `HU_MSGX/Y`
+   0). The font carries patch ids; STCFN lumps resolve through the
+   same structure when the WAD-backed font lands.
 - [ ] Text font rendering (Hu font data) and message overlay
   (`hu_lib`/`hu_stuff` port), headless-safe.
 - [ ] `st_stuff` port: status bar — face, ammo, health, arms, keys, frags —
@@ -927,3 +935,11 @@ New, raised by this plan:
   `AM_rotate` over the fine tables with the vanilla angle-0 skip,
   translated to the player position and drawn through the same
   clip/Bresenham path as walls.
+- 2026-12-18 — cycle 48 (M5): the HUD text layer in doom-ui —
+  `draw_text_line` ports `HUlib_drawTextLine` (uppercase, per-char patch
+  widths with the `x + w > SCREENWIDTH` break, spaces/out-of-range
+  chars advancing 4) and `MessageOverlay` ports the `hu_stext_t` ring
+  (HU_MSGHEIGHT 1, newest first) with the `HU_Ticker` timeout
+  (HU_MSGTIMEOUT = 4*TICRATE). TICRATE (35) joined doom-core tables.
+  The font is patch-id based: STCFN033..095 resolve through the same
+  structure when the WAD-backed font lands.
