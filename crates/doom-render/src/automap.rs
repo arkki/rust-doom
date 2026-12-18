@@ -2,6 +2,18 @@
 //! `AM_drawFline`'s Bresenham over a scale+centre transform of map space.
 
 use crate::frame::{Frame, HEIGHT, WIDTH};
+use doom_core::tables::{Angle, angle_to_fine, finecosine, finesine};
+
+/// Port of `AM_rotate`: a fixed-point rotation by the binary angle.
+fn rotate(x: i64, y: i64, angle: Angle) -> (i64, i64) {
+    let fine = angle_to_fine(angle);
+    let cos = finecosine()[fine] as i64;
+    let sin = finesine()[fine] as i64;
+    // FixedMul semantics: i32-in, >>16 (the coords here fit i32).
+    let tmp_x = (x * cos - y * sin) >> 16;
+    let y = (x * sin + y * cos) >> 16;
+    (tmp_x, y)
+}
 
 /// A map-space line in 16.16 fixed coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +45,8 @@ pub struct AutomapColours {
     pub one_sided: u8,
     pub floor_change: u8,
     pub ceiling_change: u8,
+    /// The player arrow (`WHITE` in vanilla).
+    pub arrow: u8,
 }
 
 impl AutomapColours {
@@ -42,6 +56,7 @@ impl AutomapColours {
             one_sided: 200,
             floor_change: 180,
             ceiling_change: 160,
+            arrow: 235,
         }
     }
 }
@@ -88,6 +103,45 @@ impl Automap {
                 self.colours.one_sided
             };
             self.draw_mline(line, colour, frame);
+        }
+    }
+
+    /// Port of `AM_drawLineCharacter(player_arrow, ...)`: the seven
+    /// arrow lines, rotated by the view angle (skipped at angle 0,
+    /// exactly like vanilla's `if (angle)`), translated to the player's
+    /// map position, then clipped and rasterised like walls.
+    pub fn draw_player_arrow(&mut self, x: i64, y: i64, angle: Angle, frame: &mut Frame) {
+        const R: i64 = (8 * 16 * 65_536) / 7; // (8*PLAYERRADIUS)/7
+        const R_EIGHTH: i64 = R / 8;
+        const R_HALF: i64 = R / 2;
+        const R_QUARTER: i64 = R / 4;
+        const R_THREE_EIGHTHS: i64 = 3 * R / 8;
+        const PLAYER_ARROW: [(i64, i64, i64, i64); 7] = [
+            (-R + R_EIGHTH, 0, R, 0),
+            (R, 0, R - R_HALF, R_QUARTER),
+            (R, 0, R - R_HALF, -R_QUARTER),
+            (-R + R_EIGHTH, 0, -R - R_EIGHTH, R_QUARTER),
+            (-R + R_EIGHTH, 0, -R - R_EIGHTH, -R_QUARTER),
+            (-R + R_THREE_EIGHTHS, 0, -R + R_EIGHTH, R_QUARTER),
+            (-R + R_THREE_EIGHTHS, 0, -R + R_EIGHTH, -R_QUARTER),
+        ];
+        let colour = self.colours.arrow;
+        for (ax, ay, bx, by) in PLAYER_ARROW {
+            let ((ax, ay), (bx, by)) = if angle.0 != 0 {
+                let (a, b) = (rotate(ax, ay, angle), rotate(bx, by, angle));
+                (a, b)
+            } else {
+                ((ax, ay), (bx, by))
+            };
+            let mut fl = FLine {
+                ax: self.to_screen_x(x + ax),
+                ay: self.to_screen_y(y + ay),
+                bx: self.to_screen_x(x + bx),
+                by: self.to_screen_y(y + by),
+            };
+            if clip_mline(&mut fl) {
+                draw_fline(&mut fl, colour, frame);
+            }
         }
     }
 

@@ -99,3 +99,40 @@ fn scale_transforms_map_space_to_screen() {
     assert_eq!(frame.pixel(287, 100), AutomapColours::greyscale().one_sided);
     assert_eq!(frame.pixel(289, 100), 0, "past the wall end");
 }
+
+#[test]
+fn player_arrow_points_by_the_view_angle() {
+    let mut frame = Frame::new();
+    // The arrow at the room centre pointing east (angle 0): the stem
+    // spans R = 8*PLAYERRADIUS/7 ≈ 18 units right and 16 units left.
+    let mut map = Automap::new(160, 100, 1, AutomapColours::greyscale());
+    map.centre_on(128 * 65_536, 64 * 65_536);
+    let colours = AutomapColours::greyscale();
+    map.draw_player_arrow(
+        128 * 65_536,
+        64 * 65_536,
+        doom_core::tables::Angle(0),
+        &mut frame,
+    );
+    assert_eq!(frame.pixel(163, 100), colours.arrow, "the east stem tip");
+    assert_eq!(frame.pixel(150, 100), colours.arrow, "the stem tail");
+    // The chevrons reach to -R-R/8 (screen x ≈ 139); beyond them: dark.
+    assert_eq!(frame.pixel(137, 100), 0, "past the chevrons: dark");
+}
+
+#[test]
+fn player_arrow_rotates_north_at_90_degrees() {
+    let mut frame = Frame::new();
+    let mut map = Automap::new(160, 100, 1, AutomapColours::greyscale());
+    map.centre_on(128 * 65_536, 64 * 65_536);
+    let colours = AutomapColours::greyscale();
+    map.draw_player_arrow(
+        128 * 65_536,
+        64 * 65_536,
+        doom_core::tables::ANG90,
+        &mut frame,
+    );
+    // The stem now runs north: lit above the centre, dark to the east.
+    assert_eq!(frame.pixel(160, 86), colours.arrow, "the north stem");
+    assert_eq!(frame.pixel(163, 100), 0, "east is dark after rotation");
+}
