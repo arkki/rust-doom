@@ -2,12 +2,19 @@
 
 #![forbid(unsafe_code)]
 
-// Architecture dependency graph, see Cargo.toml (ADR 0001, decision 2).
-use doom_core as _;
-use doom_platform as _;
-use doom_render as _;
-use doom_ui as _;
-
 fn main() {
-    println!("doom-headless: not implemented yet (milestone M6)");
+    let argv: Vec<String> = std::env::args().collect();
+    let refs: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
+    match doom_headless::Args::parse(&refs).and_then(|args| doom_headless::run(&args)) {
+        Ok(summary) => {
+            println!(
+                "doom-headless: {} ticks, exit requested: {}, state hash {:016x}",
+                summary.ticks, summary.exit_requested, summary.state_hash
+            );
+        }
+        Err(message) => {
+            eprintln!("doom-headless: {message}");
+            std::process::exit(1);
+        }
+    }
 }

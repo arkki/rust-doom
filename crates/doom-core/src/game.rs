@@ -1757,3 +1757,10 @@ fn read_opt_u32(data: &[u8], pos: &mut usize) -> Result<Option<u32>, SaveError> 
     *pos += 4;
     Ok(Some(value))
 }
+
+impl Game {
+    /// Live mobj handles in slot order (headless shell introspection).
+    pub fn mobjs_handles(&self) -> Vec<crate::arena::Handle<crate::mobj::Mobj>> {
+        self.mobjs.iter().map(|(handle, _)| handle).collect()
+    }
+}
