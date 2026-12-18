@@ -444,6 +444,14 @@ screens, and frame tests with the fixture skin.
    `lastOn`, and letter keys jump forward by `alphaKey`. Submenu
    definitions are registered by id; outcomes surface as `MenuEvent`s
    the shell maps to sounds and game commands.
+4. *Status bar widgets*: the arms digits (weapons 2..7 at
+   `ST_ARMSX + (i%3)*ST_ARMSXSPACE`, `ST_ARMSY + (i/3)*ST_ARMSYSPACE`),
+   the ARMS background box, and the three key boxes at `ST_KEY0X` 239
+   render from a `StatusBarState` snapshot.
+5. *Automap arrow*: `draw_player_arrow` ports `AM_drawLineCharacter`
+   with the vanilla `player_arrow` seven-line set, `AM_rotate` over the
+   fine tables (rotation skipped at angle 0, like vanilla), translated
+   to the player's map position.
 - [ ] Text font rendering (Hu font data) and message overlay
   (`hu_lib`/`hu_stuff` port), headless-safe.
 - [ ] `st_stuff` port: status bar — face, ammo, health, arms, keys, frags —
@@ -912,3 +920,10 @@ New, raised by this plan:
   register by id; side effects surface as `MenuEvent`s for the shell.
   Not yet wired: quick-key shortcuts, mouse/joystick menu navigation,
   save-name text entry, the message/quit prompts (their slices).
+- 2026-12-18 — cycles 46–47 (M5): the arms/key boxes at their vanilla
+  slot coordinates (`ST_ARMSX`-family pitches, `ST_KEY0X` 239 with 10-row
+  steps) drawn from a `StatusBarState` snapshot, and the automap player
+  arrow: `player_arrow`'s seven lines with `R = (8*PLAYERRADIUS)/7`,
+  `AM_rotate` over the fine tables with the vanilla angle-0 skip,
+  translated to the player position and drawn through the same
+  clip/Bresenham path as walls.
