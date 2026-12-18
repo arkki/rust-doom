@@ -1007,3 +1007,12 @@ New, raised by this plan:
   WI_SPACINGY apart with the star overlay for the local player, and
   percent values at column minus pwidth. The deathmatch matrix
   (DM_MATRIXX layout) and the animated background remain.
+- 2026-12-18 — cycle 53 (M5): the deathmatch matrix — `DmPlayer`/
+  `draw_deathmatch_stats` port WI_drawDeathmatchStats: total/killers/
+  victims labels at their DM_* slots, column heads centered on
+  DM_MATRIXX + (i+1)*DM_SPACINGX at DM_MATRIXY - WI_SPACINGY (bstar for
+  me), left faces centered on DM_MATRIXX (star for me), and the frag
+  counts as fixed 2-digit numbers at DM_MATRIXY+10 stepping WI_SPACINGY
+  with the row totals at DM_TOTALSX+num_width. The intermission's
+  remaining item is the animated background (fire/sky/forest per
+  episode).
