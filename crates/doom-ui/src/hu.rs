@@ -19,7 +19,7 @@ pub const HU_MSGY: i32 = 0;
 /// `HU_MSGHEIGHT`: message lines in the overlay ring.
 pub const HU_MSGHEIGHT: usize = 1;
 /// `HU_MSGTIMEOUT`.
-pub const HU_MSGTIMEOUT: u32 = 4 * TICRATE;
+pub const HU_MSGTIMEOUT: u32 = 4 * TICRATE as u32;
 
 /// The font: patch ids per char index (0 = '!'). The fixture font gives
 /// every patch the same 7-pixel box; real `patch_t` widths replace it

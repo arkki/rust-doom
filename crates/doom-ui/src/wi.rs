@@ -3,6 +3,7 @@
 //! slot layout. Patches are ids the caller resolves (the fixture skin
 //! band; real WAD lumps resolve through the same structure).
 
+use doom_core::tables::TICRATE;
 use doom_render::Frame;
 use doom_render::frame::{HEIGHT, WIDTH};
 
@@ -55,6 +56,199 @@ pub struct WiStats {
     pub time: i32,
     /// The par time in seconds, if the episode has one.
     pub par: Option<i32>,
+}
+
+/// The single-player counting state machine (`WI_initStats` +
+/// `WI_updateStats`): odd `sp_state`s pause TICRATE ticks, even ones
+/// count kills/items/secrets by 2 and time/par by 3 toward their
+/// targets, `accelerate` snaps everything to the targets, and state 10
+/// waits for the accelerate key to advance. Sounds surface as
+/// `WiEvent`s (the shell plays them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WiEvent {
+    /// `sfx_pistol` on `!(bcnt & 3)` during counting.
+    Pistol,
+    /// `sfx_barexp` when a stage completes or accelerate snaps.
+    Barexp,
+    /// `sfx_sgcock` + advance from state 10.
+    Advance,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatsCounter {
+    /// Achieved kills and the level's kill total (`skills`/`maxkills`).
+    kills: i32,
+    max_kills: i32,
+    items: i32,
+    max_items: i32,
+    secrets: i32,
+    max_secrets: i32,
+    /// Total time and par time in tics.
+    stime: i32,
+    partime: Option<i32>,
+    sp_state: u32,
+    cnt_kills: i32,
+    cnt_items: i32,
+    cnt_secret: i32,
+    cnt_time: i32,
+    cnt_par: i32,
+    cnt_pause: i32,
+    bcnt: i32,
+    /// Vanilla `acceleratestage`.
+    accelerate_stage: bool,
+}
+
+impl StatsCounter {
+    /// Port of `WI_initStats` with the `wbs`/`plrs` values folded in as
+    /// parameters. Times are in tics (`stime/TICRATE` shows).
+    #[allow(clippy::too_many_arguments)]
+    pub fn init(
+        kills: i32,
+        max_kills: i32,
+        items: i32,
+        max_items: i32,
+        secrets: i32,
+        max_secrets: i32,
+        stime: i32,
+        partime: Option<i32>,
+    ) -> StatsCounter {
+        StatsCounter {
+            kills,
+            max_kills,
+            items,
+            max_items,
+            secrets,
+            max_secrets,
+            stime,
+            partime,
+            sp_state: 1,
+            cnt_kills: -1,
+            cnt_items: -1,
+            cnt_secret: -1,
+            cnt_time: -1,
+            cnt_par: -1,
+            cnt_pause: TICRATE,
+            bcnt: 0,
+            accelerate_stage: false,
+        }
+    }
+
+    /// The kill/items/secret percents and the time/par seconds.
+    pub fn counters(&self) -> (i32, i32, i32, i32, i32) {
+        (
+            self.cnt_kills,
+            self.cnt_items,
+            self.cnt_secret,
+            self.cnt_time,
+            self.cnt_par,
+        )
+    }
+
+    pub fn sp_state(&self) -> u32 {
+        self.sp_state
+    }
+
+    /// Vanilla `acceleratestage = 1`.
+    pub fn accelerate(&mut self) {
+        self.accelerate_stage = true;
+    }
+
+    /// Port of `WI_updateStats` (with `WI_Ticker`'s `bcnt++` folded
+    /// in). Returns the events the shell must sound.
+    pub fn tick(&mut self) -> Vec<WiEvent> {
+        let mut events = Vec::new();
+        self.bcnt += 1;
+        if self.accelerate_stage && self.sp_state != 10 {
+            // Vanilla acceleratestage handling: snap everything.
+            self.snap_to_targets();
+            events.push(WiEvent::Barexp);
+            self.sp_state = 10;
+            self.accelerate_stage = false;
+            return events;
+        }
+        if self.accelerate_stage && self.sp_state == 10 {
+            // State 10: sfx_sgcock and the advance.
+            events.push(WiEvent::Advance);
+            self.sp_state = 11;
+            self.accelerate_stage = false;
+            return events;
+        }
+        if self.sp_state == 2 {
+            self.cnt_kills += 2;
+            if self.bcnt & 3 == 0 {
+                events.push(WiEvent::Pistol);
+            }
+            if self.cnt_kills >= self.kills * 100 / self.max_kills {
+                self.cnt_kills = self.kills * 100 / self.max_kills;
+                events.push(WiEvent::Barexp);
+                self.sp_state = 3;
+                self.cnt_pause = TICRATE;
+            }
+        } else if self.sp_state == 4 {
+            self.cnt_items += 2;
+            if self.bcnt & 3 == 0 {
+                events.push(WiEvent::Pistol);
+            }
+            if self.cnt_items >= self.items * 100 / self.max_items {
+                self.cnt_items = self.items * 100 / self.max_items;
+                events.push(WiEvent::Barexp);
+                self.sp_state = 5;
+                self.cnt_pause = TICRATE;
+            }
+        } else if self.sp_state == 6 {
+            self.cnt_secret += 2;
+            if self.bcnt & 3 == 0 {
+                events.push(WiEvent::Pistol);
+            }
+            if self.cnt_secret >= self.secrets * 100 / self.max_secrets {
+                self.cnt_secret = self.secrets * 100 / self.max_secrets;
+                events.push(WiEvent::Barexp);
+                self.sp_state = 7;
+                self.cnt_pause = TICRATE;
+            }
+        } else if self.sp_state == 8 {
+            if self.bcnt & 3 == 0 {
+                events.push(WiEvent::Pistol);
+            }
+            self.cnt_time += 3;
+            if self.cnt_time >= self.stime / TICRATE {
+                self.cnt_time = self.stime / TICRATE;
+            }
+            let time_clamped = self.cnt_time >= self.stime / TICRATE;
+            if let Some(partime) = self.partime {
+                self.cnt_par += 3;
+                if self.cnt_par >= partime / TICRATE {
+                    self.cnt_par = partime / TICRATE;
+                    if time_clamped {
+                        events.push(WiEvent::Barexp);
+                        self.sp_state = 9;
+                        self.cnt_pause = TICRATE;
+                    }
+                }
+            } else if time_clamped {
+                events.push(WiEvent::Barexp);
+                self.sp_state = 9;
+                self.cnt_pause = TICRATE;
+            }
+        } else if self.sp_state % 2 == 1 {
+            self.cnt_pause -= 1;
+            if self.cnt_pause == 0 {
+                self.sp_state += 1;
+                self.cnt_pause = TICRATE;
+            }
+        }
+        events
+    }
+
+    fn snap_to_targets(&mut self) {
+        self.cnt_kills = self.kills * 100 / self.max_kills;
+        self.cnt_items = self.items * 100 / self.max_items;
+        self.cnt_secret = self.secrets * 100 / self.max_secrets;
+        self.cnt_time = self.stime / TICRATE;
+        if let Some(partime) = self.partime {
+            self.cnt_par = partime / TICRATE;
+        }
+    }
 }
 
 /// Draws a bounded patch box clipped to the frame.

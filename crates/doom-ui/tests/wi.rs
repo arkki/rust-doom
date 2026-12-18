@@ -163,3 +163,102 @@ fn sp_stats_omits_par_from_episode_three_on() {
     assert_eq!(frame.pixel(176, 168), 0, "no PAR label at epsd 3");
     assert_eq!(frame.pixel(299, 168), 0, "no par value");
 }
+
+use doom_core::tables::TICRATE;
+use doom_ui::wi::{StatsCounter, WiEvent};
+
+fn counter() -> StatsCounter {
+    // 6/8 kills → 75, 3/5 items → 60, 1/2 secrets → 50, 105 secs time
+    // (3s), 65 secs par.
+    StatsCounter::init(6, 8, 3, 5, 1, 2, 105, Some(65))
+}
+
+#[test]
+fn counting_starts_after_a_one_second_pause() {
+    let mut counter = counter();
+    assert_eq!(counter.sp_state(), 1, "the initial pause state");
+    assert_eq!(counter.counters().0, -1, "counters draw nothing while -1");
+    for _ in 0..TICRATE {
+        counter.tick();
+    }
+    assert_eq!(counter.sp_state(), 2, "kills counting begins");
+    assert_eq!(counter.counters().0, -1, "still -1 at the pause boundary");
+    counter.tick();
+    assert_eq!(counter.counters().0, 1, "+2 on the first counting tick");
+}
+
+#[test]
+fn kills_count_up_to_the_target_then_pause() {
+    let mut counter = counter();
+    for _ in 0..TICRATE {
+        counter.tick();
+    }
+    // Target 75: 37 ticks of +2 reach 73, then the 38th clamps.
+    for tick in 0..40 {
+        counter.tick();
+        if counter.sp_state() == 3 {
+            assert_eq!(counter.counters().0, 75, "clamped to the target");
+            assert!(tick < 39);
+            break;
+        }
+    }
+    // The pause state runs TICRATE ticks, then items counting begins
+    // (the +2 lands on the next tick, like kills).
+    for _ in 0..TICRATE {
+        counter.tick();
+    }
+    assert_eq!(counter.sp_state(), 4, "items counting begins");
+    assert_eq!(counter.counters().1, -1);
+    counter.tick();
+    assert_eq!(counter.counters().1, 1);
+}
+
+#[test]
+fn pistol_beats_every_fourth_tick_and_barexp_on_stage_done() {
+    let mut counter = counter();
+    for _ in 0..TICRATE {
+        counter.tick();
+    }
+    // Tick 1 (bcnt TICRATE+1 = 36): 36&3 == 0 → pistol.
+    assert_eq!(counter.tick(), vec![WiEvent::Pistol], "36&3==0");
+    // Tick 2 (bcnt 37): no sound.
+    assert!(counter.tick().is_empty());
+    // Jump to the clamp: accelerate snaps and fires barexp.
+    counter.accelerate();
+    let events = counter.tick();
+    assert_eq!(*events.last().expect("barexp"), WiEvent::Barexp);
+    assert_eq!(counter.sp_state(), 10);
+    assert_eq!(
+        counter.counters(),
+        (75, 60, 50, 3, 1),
+        "all snapped (par = 65/35)"
+    );
+}
+
+#[test]
+fn time_and_par_count_by_three_and_clamp() {
+    let mut counter = counter();
+    // Pause(1s) → kills(38) → pause(1s) → items(30) → pause → secrets(25)
+    // → pause → time/par: 3s → one +3 tick; par 65/35 = 1s → one tick.
+    loop {
+        counter.tick();
+        if counter.sp_state() == 10 {
+            break;
+        }
+        assert!(counter.sp_state() < 10, "reached 10 without help");
+    }
+    assert_eq!(
+        counter.counters(),
+        (75, 60, 50, 3, 1),
+        "time clamps at its target, par at its own"
+    );
+}
+
+#[test]
+fn advance_fires_from_state_ten() {
+    let mut counter = counter();
+    counter.accelerate();
+    counter.tick();
+    counter.accelerate();
+    assert_eq!(counter.tick(), vec![WiEvent::Advance], "sgcock/advance");
+}
