@@ -7,9 +7,11 @@
 
 pub mod frame;
 pub mod render;
+pub mod status_bar;
 
 pub use frame::{Frame, Palette};
 pub use render::{DrawSeg, Textures, View, collect_drawsegs_debug, render};
+pub use status_bar::{ST_HEIGHT, StatusBarSkin, StatusBarView};
 
 /// Palette parse failures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
