@@ -262,3 +262,92 @@ fn advance_fires_from_state_ten() {
     counter.accelerate();
     assert_eq!(counter.tick(), vec![WiEvent::Advance], "sgcock/advance");
 }
+
+use doom_ui::wi::{Banner, WiDriver, draw_el, draw_lf};
+
+#[test]
+fn show_next_loc_blinks_the_pointer_then_goes_no_state() {
+    let mut driver = WiDriver::show_next_loc();
+    assert_eq!(driver.cnt(), 4 * TICRATE, "SHOWNEXTLOCDELAY");
+    // The vanilla pointer blink: on while (cnt & 31) < 20.
+    assert!(driver.pointer_on(), "140 & 31 = 12 < 20");
+    // 20 ticks later cnt = 120: 120 & 31 = 24 → off.
+    for _ in 0..20 {
+        driver.tick();
+    }
+    assert!(!driver.pointer_on(), "120 & 31 = 24 ≥ 20");
+    // The delay has 140 ticks total: 120 more reach the NoState
+    // transition (cnt zeroed by the 140th delay tick overall).
+    for _ in 0..119 {
+        assert!(!driver.tick(), "not done yet");
+    }
+    // The 140th delay tick transitions to NoState with cnt 10.
+    assert!(!driver.tick());
+    assert_eq!(driver.state(), doom_ui::wi::DriverState::NoState);
+    assert_eq!(driver.cnt(), 10);
+    // Ten more ticks finish the intermission; the last returns true.
+    for _ in 0..9 {
+        assert!(!driver.tick());
+    }
+    assert!(driver.tick(), "G_WorldDone fires");
+}
+
+#[test]
+fn accelerate_skips_straight_to_no_state() {
+    let mut driver = WiDriver::show_next_loc();
+    driver.accelerate();
+    driver.tick();
+    assert_eq!(driver.state(), doom_ui::wi::DriverState::NoState);
+    assert!(driver.pointer_on(), "WI_drawNoState pins it on");
+    driver.accelerate();
+    driver.tick();
+    assert_eq!(
+        driver.state(),
+        doom_ui::wi::DriverState::NoState,
+        "no-state ignores accelerate"
+    );
+}
+
+#[test]
+fn banners_center_with_the_vanilla_vertical_spacing() {
+    let mut frame = Frame::new();
+    let name = Banner {
+        id: 70,
+        width: 100,
+        height: 7,
+    };
+    let finished = Banner {
+        id: 71,
+        width: 80,
+        height: 7,
+    };
+    draw_lf(&mut frame, &name, Some(&finished));
+    // The name centers: (320-100)/2 = 110.
+    assert_eq!(frame.pixel(110, 2), 70, "the level name left edge");
+    assert_eq!(frame.pixel(209, 2), 70, "the right edge");
+    // "finished" at y = 2 + 5*7/4 = 10, centered at (320-80)/2 = 120.
+    assert_eq!(frame.pixel(120, 10), 71, "finished below the name");
+    assert_eq!(frame.pixel(199, 10), 71);
+    assert_eq!(frame.pixel(119, 10), 0, "the gap before it");
+}
+
+#[test]
+fn entering_banner_shows_the_next_level() {
+    let mut frame = Frame::new();
+    let entering = Banner {
+        id: 72,
+        width: 60,
+        height: 7,
+    };
+    let next = Banner {
+        id: 73,
+        width: 100,
+        height: 7,
+    };
+    draw_el(&mut frame, &entering, &next);
+    // "entering" first at WI_TITLEY 2, then the next level at
+    // y = 2 + 5*7/4 = 10, both centered.
+    assert_eq!(frame.pixel(130, 2), 72, "entering centered");
+    assert_eq!(frame.pixel(110, 10), 73, "the next level name");
+    assert_eq!(frame.pixel(110, 2), 0, "entering is narrower");
+}

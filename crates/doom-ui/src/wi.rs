@@ -251,6 +251,121 @@ impl StatsCounter {
     }
 }
 
+/// `SHOWNEXTLOCDELAY`.
+pub const SHOWNEXTLOCDELAY: i32 = 4;
+
+/// The post-stats states (`ShowNextLoc` → `NoState` → done).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriverState {
+    ShowNextLoc,
+    NoState,
+}
+
+/// A banner patch: id plus the fixture box (real `patch_t` widths come
+/// from the WAD).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Banner {
+    pub id: u8,
+    pub width: i32,
+    pub height: i64,
+}
+
+/// Port of the post-stats driver: `WI_initShowNextLoc` /
+/// `WI_updateShowNextLoc` / `WI_initNoState` / `WI_updateNoState`.
+/// `tick` returns true when the intermission finishes
+/// (`G_WorldDone`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WiDriver {
+    state: DriverState,
+    cnt: i32,
+    accelerate_stage: bool,
+    pointer_on: bool,
+}
+
+impl WiDriver {
+    /// Port of `WI_initShowNextLoc`.
+    pub fn show_next_loc() -> WiDriver {
+        WiDriver {
+            state: DriverState::ShowNextLoc,
+            cnt: SHOWNEXTLOCDELAY * TICRATE,
+            accelerate_stage: false,
+            pointer_on: true,
+        }
+    }
+
+    /// Port of `WI_initNoState`.
+    pub fn no_state() -> WiDriver {
+        WiDriver {
+            state: DriverState::NoState,
+            cnt: 10,
+            accelerate_stage: false,
+            pointer_on: true,
+        }
+    }
+
+    pub fn state(&self) -> DriverState {
+        self.state
+    }
+
+    /// The remaining delay ticks.
+    pub fn cnt(&self) -> i32 {
+        self.cnt
+    }
+
+    /// `snl_pointeron` (pinned true in `WI_drawNoState`).
+    pub fn pointer_on(&self) -> bool {
+        self.pointer_on
+    }
+
+    /// Vanilla `acceleratestage = 1`.
+    pub fn accelerate(&mut self) {
+        self.accelerate_stage = true;
+    }
+
+    /// Advances the state machine; true when the world is done.
+    pub fn tick(&mut self) -> bool {
+        match self.state {
+            DriverState::ShowNextLoc => {
+                self.cnt -= 1;
+                if self.cnt == 0 || self.accelerate_stage {
+                    *self = WiDriver::no_state();
+                } else {
+                    self.pointer_on = self.cnt & 31 < 20;
+                }
+                false
+            }
+            DriverState::NoState => {
+                self.cnt -= 1;
+                self.cnt == 0
+            }
+        }
+    }
+}
+
+/// Port of `WI_drawLF`: the finished level's name centered at
+/// `WI_TITLEY`, "finished" below at `y += 5*height/4`.
+pub fn draw_lf(frame: &mut Frame, name: &Banner, finished: Option<&Banner>) {
+    let mut y = WI_TITLEY;
+    let x = (WIDTH as i32 - name.width) / 2;
+    draw_box(frame, name.id, x, y, name.width, name.height);
+    y += ((5 * name.height) / 4) as i32;
+    if let Some(finished) = finished {
+        let x = (WIDTH as i32 - finished.width) / 2;
+        draw_box(frame, finished.id, x, y, finished.width, finished.height);
+    }
+}
+
+/// Port of `WI_drawEL`: "entering" centered at `WI_TITLEY`, then the
+/// next level's name below at the same spacing.
+pub fn draw_el(frame: &mut Frame, entering: &Banner, next: &Banner) {
+    let mut y = WI_TITLEY;
+    let x = (WIDTH as i32 - entering.width) / 2;
+    draw_box(frame, entering.id, x, y, entering.width, entering.height);
+    y += ((5 * next.height) / 4) as i32;
+    let x = (WIDTH as i32 - next.width) / 2;
+    draw_box(frame, next.id, x, y, next.width, next.height);
+}
+
 /// Draws a bounded patch box clipped to the frame.
 fn draw_box(frame: &mut Frame, id: u8, x: i32, y: i32, w: i32, h: i64) {
     for dy in 0..h {
