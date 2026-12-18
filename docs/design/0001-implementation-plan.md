@@ -421,13 +421,21 @@ depends only on `doom-core` and std.
 
 ### M5 — doom-ui: status bar, HUD, menus, automap, screens
 
-Status: **in progress** — the status bar slice is ported:
-`StatusBarSkin`/`StatusBarView` reproduce `STlib_drawNum` (right-aligned
-digits from the ones place, width clamps, minus/percent patches) and the
-bar occupies the bottom 32 rows; the fixture skin resolves generated
-patch ids. Remaining: wire the live game state (health/ammo slots),
-automap, menus, intermission/finale screens, and frame tests with the
-fixture skin.
+Status: **in progress** — two slices ported:
+
+1. *Status bar*: `StatusBarSkin`/`StatusBarView` reproduce `STlib_drawNum`
+   (right-aligned digits from the ones place, width clamps, minus/percent
+   patches) and the bar occupies the bottom 32 rows; the fixture skin
+   resolves generated patch ids.
+2. *Automap*: `Automap`/`MapLine`/`AutomapColours` port the map-space →
+   screen transform (scale + centre, 16.16 fixed), `AM_ClipMline`'s
+   Cohen–Sutherland outcode clipping and `AM_drawFline`'s Bresenham;
+   one-sided walls draw the wall colour, two-sided lines the floor-change
+   colour (`backsector->floorheight != frontsector->floorheight`).
+
+Remaining: wire the live game state (health/ammo slots), teleporter and
+secret-wall line classes, grid, player arrow, menus, intermission/finale
+screens, and frame tests with the fixture skin.
 
 - [ ] Text font rendering (Hu font data) and message overlay
   (`hu_lib`/`hu_stuff` port), headless-safe.
@@ -875,3 +883,14 @@ New, raised by this plan:
   ids so real WAD skins (STBAR/STTNUM) resolve identically to the
   fixture skin. Remaining M5: live game-state wiring, automap, menus,
   intermission/finale.
+- 2026-12-18 — cycle 43 (M5): the automap slice — `Automap` ports the
+  map-space → screen transform (centre + scale over 16.16 fixed,
+  y-flipped), `AM_ClipMline`'s Cohen–Sutherland outcode clip with the
+  vanilla trivial-reject and re-outcode loop, and `AM_drawFline`'s
+  Bresenham with the framebuffer bounds guard. Two-sided linedefs draw
+  the floor-change colour, matching `AM_drawWalls`'s
+  `floorheight != floorheight` branch. Tests pin clipping (fully
+  outside lines draw nothing), the scale transform (64 units → 128 px
+  at scale 2), and the wall/floor-change colour split. Remaining
+  deviations from vanilla automap (grid, arrow, teleporter colours,
+  cheating view) are additive slices on the same primitives.
