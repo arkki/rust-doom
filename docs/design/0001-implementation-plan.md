@@ -436,7 +436,14 @@ Status: **in progress** — two slices ported:
 Remaining: wire the live game state (health/ammo slots), teleporter and
 secret-wall line classes, grid, player arrow, menus, intermission/finale
 screens, and frame tests with the fixture skin.
-
+3. *Menu stack*: `MenuStack`/`Menu`/`MenuItem` port `M_Responder`'s
+   navigation core on scripted `Event`s: arrows wrap and skip disabled
+   items (`status == -1`), left/right/Enter nudge sliders (`status ==
+   2`), Enter fires command items with the item index, the activate key
+   clears the menus, backspace pops to the previous menu restoring its
+   `lastOn`, and letter keys jump forward by `alphaKey`. Submenu
+   definitions are registered by id; outcomes surface as `MenuEvent`s
+   the shell maps to sounds and game commands.
 - [ ] Text font rendering (Hu font data) and message overlay
   (`hu_lib`/`hu_stuff` port), headless-safe.
 - [ ] `st_stuff` port: status bar — face, ammo, health, arms, keys, frags —
@@ -894,3 +901,14 @@ New, raised by this plan:
   at scale 2), and the wall/floor-change colour split. Remaining
   deviations from vanilla automap (grid, arrow, teleporter colours,
   cheating view) are additive slices on the same primitives.
+- 2026-12-18 — cycles 44–45 (M5): the status-bar widget slots and the
+  menu stack. `StatusBarState`/`draw_state` place the numeric widgets at
+  the vanilla slot coordinates (`ST_AMMOX` 44, `ST_HEALTHX` 90,
+  `ST_ARMORX` 221, all `ST_AMMOY` 171, width 3). `MenuStack` ports
+  `M_Responder`'s navigation core on scripted events: arrow wrap with
+  disabled-item skipping, slider nudging (Enter = right nudge, per
+  vanilla status-2 forward), activate-key clear, backspace pop with
+  `lastOn` restore, and the alphaKey letter jump. Submenu definitions
+  register by id; side effects surface as `MenuEvent`s for the shell.
+  Not yet wired: quick-key shortcuts, mouse/joystick menu navigation,
+  save-name text entry, the message/quit prompts (their slices).
