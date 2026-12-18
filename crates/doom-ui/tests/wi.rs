@@ -401,3 +401,77 @@ fn coop_rows_show_face_then_percent_columns() {
     assert_eq!(frame.pixel(118, 100), digit(0), "kills 40 ones");
     assert_eq!(frame.pixel(108, 100), digit(4), "kills 40 tens");
 }
+
+use doom_ui::wi::{DmPlayer, draw_deathmatch_stats};
+
+fn dm_players() -> Vec<DmPlayer> {
+    vec![
+        DmPlayer {
+            face: 90,
+            star: Some(91),
+            bstar: Some(92),
+            is_me: true,
+            frags: vec![5, 3],
+            total: 8,
+        },
+        DmPlayer {
+            face: 93,
+            star: None,
+            bstar: None,
+            is_me: false,
+            frags: vec![-2, -1],
+            total: -3,
+        },
+    ]
+}
+
+#[test]
+fn deathmatch_matrix_draws_heads_and_counts() {
+    let mut frame = Frame::new();
+    let total = Banner {
+        id: 94,
+        width: 20,
+        height: 7,
+    };
+    let killers = Banner {
+        id: 95,
+        width: 20,
+        height: 7,
+    };
+    let victims = Banner {
+        id: 96,
+        width: 20,
+        height: 7,
+    };
+    draw_deathmatch_stats(
+        &mut frame,
+        &font(),
+        &total,
+        &killers,
+        &victims,
+        10,
+        &dm_players(),
+    );
+    // "total" centered on DM_TOTALSX 269 at y = 68-33+10 = 45.
+    assert_eq!(frame.pixel(259, 45), 94, "the total label");
+    // "killers" at (10,100), "victims" at (5,50).
+    assert_eq!(frame.pixel(10, 100), 95);
+    assert_eq!(frame.pixel(5, 50), 96);
+    // Column heads centered on 42+40*(i+1), row DM_MATRIXY-33 = 35;
+    // me gets the bstar overlay.
+    assert_eq!(frame.pixel(77, 35), 92, "the bstar over face 0");
+    assert_eq!(frame.pixel(117, 35), 93, "face 1 plain");
+    // Left faces centered on DM_MATRIXX 42; me gets the star.
+    assert_eq!(frame.pixel(37, 68), 91, "the star over face 0");
+    assert_eq!(frame.pixel(37, 101), 93, "row 1 face");
+    // Frag counts at y = 78: frags[0][0]=5 right-aligned 2 digits
+    // ending at 42+40+10 = 92; frags[0][1]=3 ending at 132.
+    assert_eq!(frame.pixel(87, 78), digit(5), "frags 00");
+    assert_eq!(frame.pixel(127, 78), digit(3), "frags 01");
+    // The row total at DM_TOTALSX+10 = 279 (digits end there).
+    assert_eq!(frame.pixel(274, 78), digit(8), "total 8");
+    // Row 1: frags[1][0] = -2: digits 02 then minus at x-8 = 64.
+    assert_eq!(frame.pixel(87, 111), digit(2), "neg frags ones");
+    assert_eq!(frame.pixel(65, 111), font().minus, "the minus patch");
+    assert_eq!(frame.pixel(274, 111), digit(3), "total -3 ones");
+}

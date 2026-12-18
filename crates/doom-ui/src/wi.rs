@@ -445,6 +445,121 @@ pub fn draw_netgame_stats(
     }
 }
 
+/// `DM_MATRIXX`/`DM_MATRIXY`/`DM_SPACINGX`/`DM_TOTALSX` and the label
+/// slots from `wi_stuff.c`.
+pub const DM_MATRIXX: i32 = 42;
+pub const DM_MATRIXY: i32 = 68;
+pub const DM_SPACINGX: i32 = 40;
+pub const DM_TOTALSX: i32 = 269;
+pub const DM_KILLERSX: i32 = 10;
+pub const DM_KILLERSY: i32 = 100;
+pub const DM_VICTIMSX: i32 = 5;
+pub const DM_VICTIMSY: i32 = 50;
+
+/// One row of the deathmatch matrix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DmPlayer {
+    /// The face patch id (`p[i]`).
+    pub face: u8,
+    /// The star overlay for `me` (left column) — `STFST01`.
+    pub star: Option<u8>,
+    /// The bstar overlay for `me` (column head) — `STFSTAR`... the
+    /// vanilla `bstar` (`STFST11`).
+    pub bstar: Option<u8>,
+    pub is_me: bool,
+    /// `dm_frags[i][j]`: frags against each player, indexed by column.
+    pub frags: Vec<i32>,
+    /// `dm_totals[i]`.
+    pub total: i32,
+}
+
+/// Port of `WI_drawDeathmatchStats`: the total/killers/victims labels,
+/// column heads centered on `DM_MATRIXX + (i+1)*DM_SPACINGX` at
+/// `DM_MATRIXY - WI_SPACINGY`, left faces centered on `DM_MATRIXX`,
+/// and the frag counts (2 fixed digits each) at `y = DM_MATRIXY+10`
+/// stepping `WI_SPACINGY`.
+pub fn draw_deathmatch_stats(
+    frame: &mut Frame,
+    font: &WiFont,
+    total: &Banner,
+    killers: &Banner,
+    victims: &Banner,
+    face_width: i32,
+    players: &[DmPlayer],
+) {
+    draw_box(
+        frame,
+        total.id,
+        DM_TOTALSX - total.width / 2,
+        DM_MATRIXY - WI_SPACINGY + 10,
+        total.width,
+        total.height,
+    );
+    draw_box(
+        frame,
+        killers.id,
+        DM_KILLERSX,
+        DM_KILLERSY,
+        killers.width,
+        killers.height,
+    );
+    draw_box(
+        frame,
+        victims.id,
+        DM_VICTIMSX,
+        DM_VICTIMSY,
+        victims.width,
+        victims.height,
+    );
+    let mut x = DM_MATRIXX + DM_SPACINGX;
+    let mut y = DM_MATRIXY;
+    for player in players {
+        draw_box(
+            frame,
+            player.face,
+            x - face_width / 2,
+            DM_MATRIXY - WI_SPACINGY,
+            face_width,
+            7,
+        );
+        draw_box(
+            frame,
+            player.face,
+            DM_MATRIXX - face_width / 2,
+            y,
+            face_width,
+            7,
+        );
+        if player.is_me {
+            if let Some(bstar) = player.bstar {
+                draw_box(
+                    frame,
+                    bstar,
+                    x - face_width / 2,
+                    DM_MATRIXY - WI_SPACINGY,
+                    face_width,
+                    7,
+                );
+            }
+            if let Some(star) = player.star {
+                draw_box(frame, star, DM_MATRIXX - face_width / 2, y, face_width, 7);
+            }
+        }
+        x += DM_SPACINGX;
+        y += WI_SPACINGY;
+    }
+    let mut y = DM_MATRIXY + 10;
+    for player in players {
+        let mut x = DM_MATRIXX + DM_SPACINGX;
+        for frag in &player.frags {
+            draw_wi_num(frame, font, x + font.num_width, y, *frag, 2);
+            x += DM_SPACINGX;
+        }
+        draw_wi_num(frame, font, DM_TOTALSX + font.num_width, y, player.total, 2);
+        y += WI_SPACINGY;
+    }
+}
+
 /// Draws a bounded patch box clipped to the frame.
 fn draw_box(frame: &mut Frame, id: u8, x: i32, y: i32, w: i32, h: i64) {
     for dy in 0..h {
