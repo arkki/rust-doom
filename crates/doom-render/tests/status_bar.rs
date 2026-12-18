@@ -19,6 +19,9 @@ const SKIN: StatusBarSkin = StatusBarSkin {
     digits: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
     percent: 12,
     minus: 13,
+    arms_bg: 14,
+    arms_digits: [15, 16, 17, 18, 19, 20],
+    key_icons: [21, 22, 23],
 };
 
 const BAR_TOP: usize = HEIGHT - ST_HEIGHT; // 168
@@ -100,6 +103,8 @@ fn game_state_renders_the_vanilla_widget_slots() {
         health: 75,
         armor: 50,
         ammo: 42,
+        arms: [false; 6],
+        keys: [false; 3],
     };
     bar().draw_state(&mut frame, &state);
     // Ammo 42: ones digit 2 at 30..44, tens digit 4 at 16..30.
@@ -119,4 +124,26 @@ fn game_state_renders_the_vanilla_widget_slots() {
     assert_eq!(frame.pixel(203, HEIGHT - 8), 7, "armor tens digit 5");
     // An untouched slot (frags area, 138..152 with no state) stays background.
     assert_eq!(frame.pixel(140, HEIGHT - 8), SKIN.background);
+}
+
+#[test]
+fn arms_and_keys_render_at_the_vanilla_slots() {
+    let mut frame = Frame::new();
+    bar().draw(&mut frame);
+    // Weapons 2 and 4 owned (arms indices 0 and 3); the yellow key held.
+    let state = StatusBarState {
+        arms: [true, false, false, true, false, false],
+        keys: [false, true, false],
+        ..StatusBarState::default()
+    };
+    bar().draw_state(&mut frame, &state);
+    // The ARMS background box at ST_ARMSBGX 104, ST_ARMSBGY 168.
+    assert_eq!(frame.pixel(104, 168), SKIN.arms_bg, "the ARMS box");
+    // Arms digit for weapon 2 at 111, 172; weapon 5 at 111, 182.
+    assert_eq!(frame.pixel(111, 174), SKIN.arms_digits[0], "arms 2");
+    assert_eq!(frame.pixel(123, 174), SKIN.background, "arms 3 not owned");
+    assert_eq!(frame.pixel(111, 184), SKIN.arms_digits[3], "arms 5");
+    // The yellow key box at 239, 181 (8 wide, 5 tall).
+    assert_eq!(frame.pixel(240, 182), SKIN.key_icons[1], "yellow key");
+    assert_eq!(frame.pixel(240, 172), SKIN.background, "no blue key");
 }

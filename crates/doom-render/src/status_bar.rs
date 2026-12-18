@@ -9,6 +9,10 @@ use crate::frame::{Frame, HEIGHT, WIDTH};
 pub const ST_HEIGHT: usize = 32;
 /// Digit patch width in the vanilla status bar.
 pub const DIGIT_WIDTH: i32 = 14;
+/// `ST_ARMSXSPACE` (the arms digits' horizontal pitch).
+pub const DIGIT_WIDTH_ODD: i32 = 12;
+/// `ST_ARMSYSPACE` (the arms digits' vertical pitch).
+pub const DIGIT_HEIGHT_ODD: i32 = 10;
 
 /// The skin: patch ids resolved by the caller (fixtures pass the ids of
 /// the generated status-bar patches).
@@ -22,6 +26,12 @@ pub struct StatusBarSkin {
     pub percent: u8,
     /// The minus sign (`STTMINUS`).
     pub minus: u8,
+    /// The ARMS background box (`ARMSBOX`).
+    pub arms_bg: u8,
+    /// The small yellow digits for weapons 2..7 (`STYSNUM2`..`STYSNUM7`).
+    pub arms_digits: [u8; 6],
+    /// The key boxes (blue, yellow, red — `STKEYS0`..`STKEYS2`).
+    pub key_icons: [u8; 3],
 }
 
 /// The read-only status-bar state: the widgets' game fields (the
@@ -33,6 +43,10 @@ pub struct StatusBarState {
     pub armor: i32,
     /// Ready-weapon ammo (`w_ready`).
     pub ammo: i32,
+    /// Weapons 2..7 owned (`weaponowned`, the `w_arms` widgets).
+    pub arms: [bool; 6],
+    /// Key boxes held (`keyboxes[0..3]`: blue, yellow, red).
+    pub keys: [bool; 3],
 }
 
 /// Draws the status bar into the bottom `ST_HEIGHT` rows of a frame.
@@ -67,6 +81,24 @@ impl StatusBarView {
         self.draw_num(frame, 44, state.ammo, 3, 0);
         self.draw_percent(frame, 90, state.health, 3, 0);
         self.draw_percent(frame, 221, state.armor, 3, 0);
+        // STlib_updateBinIcon(&w_armsbg): the ARMS box label.
+        self.draw_box(frame, self.skin.arms_bg, 104, 168, 12, 12);
+        // STlib_updateMultIcon(&w_arms[i]): ST_ARMSX+(i%3)*ST_ARMSXSPACE,
+        // ST_ARMSY+(i/3)*ST_ARMSYSPACE.
+        for (i, owned) in state.arms.iter().enumerate() {
+            if *owned {
+                let x = 111 + (i % 3) as i32 * DIGIT_WIDTH_ODD;
+                let y = 172 + (i / 3) as i32 * DIGIT_HEIGHT_ODD;
+                self.draw_box(frame, self.skin.arms_digits[i], x, y, 7, 7);
+            }
+        }
+        // STlib_updateMultIcon(&w_keyboxes[i]): ST_KEY0X/0Y + 10-row steps.
+        for (i, held) in state.keys.iter().enumerate() {
+            if *held {
+                let y = 171 + i as i32 * 10;
+                self.draw_box(frame, self.skin.key_icons[i], 239, y, 8, 5);
+            }
+        }
     }
 
     /// Port of `STlib_drawNum`: right-aligned digits at `x` (the vanilla
@@ -122,6 +154,20 @@ impl StatusBarView {
         // The percent patch draws just left of the number area, at the
         // leftmost digit slot's x: x - width*DIGIT_WIDTH.
         self.draw_patch(frame, self.skin.percent, x - width as i32 * DIGIT_WIDTH);
+    }
+
+    /// Draws a bounded patch box clipped to the frame (the small arms
+    /// and key widgets, unlike the full-height digit patches).
+    fn draw_box(&self, frame: &mut Frame, id: u8, x: i32, y: i32, w: i64, h: i64) {
+        for dy in 0..h {
+            let row = y as i64 + dy;
+            if row < 0 || row >= HEIGHT as i64 || x < 0 {
+                continue;
+            }
+            let left = x as usize;
+            let span = w.min(WIDTH as i64 - left as i64).max(0) as usize;
+            frame.draw_span(row as usize, left, id, span);
+        }
     }
 
     /// Draws a digit/symbol patch: in the real game a `patch_t` blit; the
