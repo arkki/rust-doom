@@ -438,6 +438,12 @@ golden frames for status bar, automap, intermission and finale pass.
 
 ### M6 — doom-headless and doom binaries: shell, replay, validation
 
+Status: **core complete** — the headless binary runs WADs, records and
+plays demos, ticks a fixed count, dumps raw frames, and prints a state
+hash; the shell library is test-pinned. Remaining additive items:
+`--bless` for the golden snapshots, demo format finalisation in ADR 0003,
+and the manual shareware smoke test (which stays manual per decision 12).
+
 - [ ] `doom-headless` binary: `--wad <file>` (repeatable, reverse order),
   `--map <name>`, `--play <demo>`, `--record <demo>`, `--ticks <n>`,
   `--frame-out <dir>`, `--bless`; hand-rolled argument parsing.
@@ -844,3 +850,12 @@ New, raised by this plan:
   the analytic tests. A hand-rolled PNG verifier (CRC, deflate, adler32,
   all pixels) was added after the encoder's CRC-over-length bug was caught
   when a real viewer rejected the file.
+- 2026-12-18 — cycle 40–41 (M6): the demo format (`DDEM` v1, verbatim
+  6-byte tick commands) with round-trip, truncation and
+  playback-equals-live tests; the `doom-headless` shell (hand-rolled CLI:
+  `--wad`×N, `--map`, `--ticks`, `--record`, `--play`, `--frame-out`) with
+  FNV-style state hashing, frame dumping (one raw .frame per tick) and the
+  demo-playback-equals-live-play property test-pinned through the public
+  shell API. Verified end-to-end: a recorded 105-tick door script replays
+  to the identical state hash, and frame dumps land per tick. **The
+  shareware smoke test remains the manual step** (M6 acceptance).
