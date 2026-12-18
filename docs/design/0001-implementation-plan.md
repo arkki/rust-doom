@@ -484,6 +484,12 @@ screens, and frame tests with the fixture skin.
    to `NoState`, which pins the pointer on); `draw_lf`/`draw_el` port
    `WI_drawLF`/`WI_drawEL` (banners centered, "finished"/"entering" at
    `y += 5*height/4`).
+10. *Coop stats*: `draw_netgame_stats`/`NgPlayer` port
+    `WI_drawNetgameStats`: labels right-aligned to `NG_STATSX + n*
+    NG_SPACINGX` (64 apart, `NG_STATSX = 32 + face_w/2 + 32*!dofrags`),
+    one row per player at `NG_STATSY + label_height` stepping
+    `WI_SPACINGY` 33, the star overlay drawn over `me`'s face, and the
+    percent columns at each column minus the percent width.
 - [ ] Text font rendering (Hu font data) and message overlay
   (`hu_lib`/`hu_stuff` port), headless-safe.
 - [ ] `st_stuff` port: status bar — face, ammo, health, arms, keys, frags —
@@ -995,3 +1001,9 @@ New, raised by this plan:
   now: StatsCounter (counts) → WiDriver (transitions) with the draw
   layer on top; remaining: deathmatch/coop stat layouts, the animated
   background, and the G_WorldDone side (next level load / endgame).
+- 2026-12-18 — cycle 52 (M5): the coop stats layout — `NgPlayer`/
+  `draw_netgame_stats` port WI_drawNetgameStats: the three label
+  columns right-aligned to NG_STATSX + n*NG_SPACINGX, per-player rows
+  WI_SPACINGY apart with the star overlay for the local player, and
+  percent values at column minus pwidth. The deathmatch matrix
+  (DM_MATRIXX layout) and the animated background remain.
