@@ -460,6 +460,15 @@ screens, and frame tests with the fixture skin.
    4*TICRATE, `HU_MSGHEIGHT` 1-line ring, newest first at `HU_MSGX/Y`
    0). The font carries patch ids; STCFN lumps resolve through the
    same structure when the WAD-backed font lands.
+7. *Intermission stats*: `WiFont`/`SpLabels`/`WiStats` with
+   `draw_wi_num` (`WI_drawNum`: right-aligned digits, computed digit
+   count for `digits < 0`, the 1994 Easter egg skip, minus 8 wide),
+   `draw_wi_percent` (percent patch then digits, p < 0 skips),
+   `draw_wi_time` (the `div *= 60` loop with colons — bug-compatible
+   trailing colon at t=0, the 61*59 sucks patch), and `draw_sp_stats`
+   placing labels at `SP_STATSX` 50 / `lh = 3*height/2` apart with
+   percents at the mirrored 270 column, TIME at `SP_TIMEX` 16 /
+   `SP_TIMEY` 168, and PAR beside it below episode 3.
 - [ ] Text font rendering (Hu font data) and message overlay
   (`hu_lib`/`hu_stuff` port), headless-safe.
 - [ ] `st_stuff` port: status bar — face, ammo, health, arms, keys, frags —
@@ -943,3 +952,12 @@ New, raised by this plan:
   (HU_MSGTIMEOUT = 4*TICRATE). TICRATE (35) joined doom-core tables.
   The font is patch-id based: STCFN033..095 resolve through the same
   structure when the WAD-backed font lands.
+- 2026-12-18 — cycle 49 (M5): the intermission stats screen —
+  `WI_drawNum` (right-aligned, computed digit count, 1994 skip, minus),
+  `WI_drawPercent`, `WI_drawTime` (the div-loop layout; verified
+  bug-compatible with vanilla's trailing colon at t=0, since div *= 60
+  happens before the colon check) and the single-player `WI_drawStats`
+  slot layout (labels 50/50 with lh = 3*height/2 = 24, percents at the
+  mirrored 270, TIME at 16/168, PAR below episode 3). The counting
+  animation state (cnt_* over WISTATE tics), background slam,
+  WI_drawLF and the deathmatch/coop layouts arrive with their slices.
