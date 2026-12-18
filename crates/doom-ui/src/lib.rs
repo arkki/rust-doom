@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 // Architecture dependency graph, see Cargo.toml (ADR 0001, decision 2).
+pub mod hu;
 pub mod menu;
 
 use doom_core as _;

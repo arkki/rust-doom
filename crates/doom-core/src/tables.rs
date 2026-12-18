@@ -29,6 +29,8 @@ pub const ANG270: Angle = Angle(0xC000_0000);
 
 /// FINEANGLES: resolution of the fine tables.
 pub const FINE_ANGLES: usize = 8192;
+/// TICRATE: tics per second (`d_main.h`).
+pub const TICRATE: u32 = 35;
 /// ANGLETOFINESHIFT: angle >> 19 indexes the fine tables.
 pub const ANGLE_TO_FINE_SHIFT: u32 = 19;
 pub const FINEMASK: u32 = (FINE_ANGLES - 1) as u32;
