@@ -1,0 +1,165 @@
+//! Behavioural tests for the intermission stats screen (wi_stuff port).
+//!
+//! Public API only (docs/design/0001-implementation-plan.md, section 5).
+//! `WI_drawNum` right-aligns digits ending at x (computing the digit
+//! count when `digits < 0`, skipping 1994), `WI_drawPercent` draws the
+//! percent patch then the number (p < 0 draws nothing), `WI_drawTime`
+//! lays out m:ss going leftward with the div loop, and `WI_drawStats`
+//! places labels and values at the vanilla slots.
+
+use doom_render::Frame;
+use doom_ui::wi::{
+    SpLabels, WiFont, WiStats, draw_sp_stats, draw_wi_num, draw_wi_percent, draw_wi_time,
+};
+
+fn font() -> WiFont {
+    WiFont {
+        num_base: 40,
+        percent: 50,
+        colon: 51,
+        minus: 52,
+        sucks: 53,
+        num_width: 10,
+        num_height: 16,
+    }
+}
+
+fn digit(n: u8) -> u8 {
+    40 + n
+}
+
+fn labels() -> SpLabels {
+    SpLabels {
+        kills: 60,
+        items: 61,
+        secret: 62,
+        timepatch: 63,
+        par: 64,
+        label_width: 14,
+        label_height: 7,
+    }
+}
+
+#[test]
+fn wi_num_right_aligns_computed_digits() {
+    let mut frame = Frame::new();
+    // 80 with digits<0: two digits ending at x=100: ones at 90..100,
+    // tens at 80..90.
+    let end = draw_wi_num(&mut frame, &font(), 100, 0, 80, -1);
+    assert_eq!(end, 80, "the returned x is the left edge");
+    assert_eq!(frame.pixel(95, 0), digit(0), "the ones digit");
+    assert_eq!(frame.pixel(85, 0), digit(8), "the tens digit");
+    assert_eq!(frame.pixel(75, 0), 0, "no leading zero");
+}
+
+#[test]
+fn wi_num_fixed_digit_count_pads_with_zeroes() {
+    let mut frame = Frame::new();
+    // 5 with digits=2: "05" ending at 100.
+    draw_wi_num(&mut frame, &font(), 100, 0, 5, 2);
+    assert_eq!(frame.pixel(95, 0), digit(5));
+    assert_eq!(frame.pixel(85, 0), digit(0), "the zero pad");
+}
+
+#[test]
+fn wi_num_skips_1994_and_draws_minus() {
+    // The 1994 Easter egg: nothing draws.
+    let mut frame = Frame::new();
+    draw_wi_num(&mut frame, &font(), 100, 0, 1994, -1);
+    assert_eq!(frame.pixel(95, 0), 0, "1994 skips");
+    // Negative: digits of |n| then the minus patch 8 wide.
+    let mut frame = Frame::new();
+    let end = draw_wi_num(&mut frame, &font(), 100, 0, -5, 1);
+    assert_eq!(end, 82, "minus at 82..90");
+    assert_eq!(frame.pixel(95, 0), digit(5));
+    assert_eq!(frame.pixel(85, 0), font().minus, "the minus patch");
+}
+
+#[test]
+fn wi_percent_draws_percent_then_digits_and_skips_negative() {
+    let mut frame = Frame::new();
+    draw_wi_percent(&mut frame, &font(), 270, 0, 80);
+    // The percent patch at 270..280, digits ending at 270.
+    assert_eq!(frame.pixel(275, 0), font().percent, "the percent patch");
+    assert_eq!(frame.pixel(265, 0), digit(0), "the ones digit");
+    assert_eq!(frame.pixel(255, 0), digit(8), "the tens digit");
+    // p < 0: nothing at all.
+    let mut frame = Frame::new();
+    draw_wi_percent(&mut frame, &font(), 270, 0, -1);
+    assert_eq!(frame.pixel(275, 0), 0, "negative percents skip");
+}
+
+#[test]
+fn wi_time_lays_out_colons_leftward() {
+    let mut frame = Frame::new();
+    // 65 seconds = 01:05 ending at x=144.
+    draw_wi_time(&mut frame, &font(), 144, 0, 65);
+    assert_eq!(frame.pixel(139, 0), digit(5), "the seconds ones");
+    assert_eq!(frame.pixel(129, 0), digit(0), "the seconds tens");
+    assert_eq!(frame.pixel(120, 0), font().colon, "the colon");
+    assert_eq!(frame.pixel(109, 0), digit(1), "the minutes ones");
+    assert_eq!(frame.pixel(99, 0), digit(0), "the minutes tens");
+    // 0 seconds: "00" then a colon — vanilla multiplies div by 60
+    // *before* the colon check, so even t=0 gets one (bug-compatible).
+    let mut frame = Frame::new();
+    draw_wi_time(&mut frame, &font(), 144, 0, 0);
+    assert_eq!(frame.pixel(139, 0), digit(0));
+    assert_eq!(frame.pixel(120, 0), font().colon, "the first colon draws");
+    assert_eq!(frame.pixel(89, 0), 0, "and no second group follows");
+    // Over the 61*59 limit: the sucks patch ends at x.
+    let mut frame = Frame::new();
+    draw_wi_time(&mut frame, &font(), 144, 0, 61 * 59 + 1);
+    assert_eq!(frame.pixel(140, 0), font().sucks, "sucks patch at x-4? no:");
+    // (sucks box: 144-10 .. 144 given sucks_width default 10.)
+}
+
+#[test]
+fn sp_stats_screen_uses_the_vanilla_slots() {
+    let mut frame = Frame::new();
+    let stats = WiStats {
+        epsd: 1,
+        kills: 80,
+        items: 55,
+        secrets: 40,
+        time: 65,
+        par: Some(30),
+    };
+    draw_sp_stats(&mut frame, &font(), &labels(), &stats);
+    let lh = 24; // 3*num_height/2
+    // Labels at SP_STATSX 50, SP_STATSY 50, and lh steps.
+    assert_eq!(frame.pixel(50, 50), labels().kills, "KILLS label");
+    assert_eq!(frame.pixel(50, 50 + lh), labels().items, "ITEMS label");
+    assert_eq!(
+        frame.pixel(50, 50 + 2 * lh),
+        labels().secret,
+        "SECRET label"
+    );
+    // Percents at SCREENWIDTH - SP_STATSX = 270.
+    assert_eq!(frame.pixel(275, 50), font().percent, "kills percent");
+    assert_eq!(frame.pixel(265, 50), digit(0), "kills ones");
+    assert_eq!(frame.pixel(265, 50 + lh), digit(5), "items ones");
+    assert_eq!(frame.pixel(265, 50 + 2 * lh), digit(0), "secret ones");
+    // Time label at SP_TIMEX 16, SP_TIMEY 168; value ends at 144.
+    assert_eq!(frame.pixel(16, 168), labels().timepatch, "TIME label");
+    assert_eq!(frame.pixel(120, 168), font().colon, "the 01:05 colon");
+    // Par: label at SCREENWIDTH/2 + SP_TIMEX = 176, value ends at 304.
+    assert_eq!(frame.pixel(176, 168), labels().par, "PAR label");
+    assert_eq!(frame.pixel(299, 168), digit(0), "par ones");
+    assert_eq!(frame.pixel(289, 168), digit(3), "par tens");
+}
+
+#[test]
+fn sp_stats_omits_par_from_episode_three_on() {
+    let mut frame = Frame::new();
+    let stats = WiStats {
+        epsd: 3,
+        kills: 80,
+        items: 55,
+        secrets: 40,
+        time: 65,
+        par: Some(30),
+    };
+    draw_sp_stats(&mut frame, &font(), &labels(), &stats);
+    assert_eq!(frame.pixel(176, 168), 0, "no PAR label at epsd 3");
+    assert_eq!(frame.pixel(299, 168), 0, "no par value");
+}
