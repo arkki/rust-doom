@@ -421,6 +421,14 @@ depends only on `doom-core` and std.
 
 ### M5 — doom-ui: status bar, HUD, menus, automap, screens
 
+Status: **in progress** — the status bar slice is ported:
+`StatusBarSkin`/`StatusBarView` reproduce `STlib_drawNum` (right-aligned
+digits from the ones place, width clamps, minus/percent patches) and the
+bar occupies the bottom 32 rows; the fixture skin resolves generated
+patch ids. Remaining: wire the live game state (health/ammo slots),
+automap, menus, intermission/finale screens, and frame tests with the
+fixture skin.
+
 - [ ] Text font rendering (Hu font data) and message overlay
   (`hu_lib`/`hu_stuff` port), headless-safe.
 - [ ] `st_stuff` port: status bar — face, ammo, health, arms, keys, frags —
@@ -859,3 +867,11 @@ New, raised by this plan:
   shell API. Verified end-to-end: a recorded 105-tick door script replays
   to the identical state hash, and frame dumps land per tick. **The
   shareware smoke test remains the manual step** (M6 acceptance).
+- 2026-12-18 — cycle 42 (M5): the status bar slice — `StatusBarSkin`/
+  `StatusBarView` port `STlib_drawNum` and the bar placement: right-
+  aligned digits drawn ones-first with the width clamp (−9/−99), minus
+  and percent patches, and the number-area background repaint standing
+  in for `V_CopyRect` from the backing screen. The skin carries patch
+  ids so real WAD skins (STBAR/STTNUM) resolve identically to the
+  fixture skin. Remaining M5: live game-state wiring, automap, menus,
+  intermission/finale.
