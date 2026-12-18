@@ -10,7 +10,7 @@
 //! screen), so untouched slots show the background id.
 
 use doom_render::frame::HEIGHT;
-use doom_render::{Frame, ST_HEIGHT, StatusBarSkin, StatusBarView};
+use doom_render::{Frame, ST_HEIGHT, StatusBarSkin, StatusBarState, StatusBarView};
 
 /// The skin: background id 1, digit n → patch id n+2 (so digits are
 /// distinguishable from the background), percent 12, minus 13.
@@ -88,4 +88,35 @@ fn percent_symbol_draws_after_the_number() {
     assert_eq!(frame.pixel(40, HEIGHT - 8), 7, "ones digit 5 → patch 7");
     assert_eq!(frame.pixel(26, HEIGHT - 8), 9, "tens digit 7 → patch 9");
     assert_eq!(frame.pixel(6, HEIGHT - 8), 12, "the percent patch");
+}
+
+#[test]
+fn game_state_renders_the_vanilla_widget_slots() {
+    let mut frame = Frame::new();
+    bar().draw(&mut frame);
+    // Vanilla slot coordinates from st_stuff.c: ST_AMMOX=44, ST_HEALTHX=90,
+    // ST_ARMORX=221, all at ST_AMMOY=171 (width 3, right-aligned).
+    let state = StatusBarState {
+        health: 75,
+        armor: 50,
+        ammo: 42,
+    };
+    bar().draw_state(&mut frame, &state);
+    // Ammo 42: ones digit 2 at 30..44, tens digit 4 at 16..30.
+    assert_eq!(frame.pixel(40, HEIGHT - 8), 4, "ammo ones digit 2");
+    assert_eq!(frame.pixel(26, HEIGHT - 8), 6, "ammo tens digit 4");
+    // Health 75%: ones 5 → patch 7 at 76..90, tens 7 → patch 9, percent
+    // patch at 48..62 (draw_percent puts it left of the digit group).
+    assert_eq!(frame.pixel(86, HEIGHT - 8), 7, "health ones digit 5");
+    assert_eq!(frame.pixel(72, HEIGHT - 8), 9, "health tens digit 7");
+    assert_eq!(
+        frame.pixel(48, HEIGHT - 8),
+        SKIN.percent,
+        "the percent patch"
+    );
+    // Armor 50: ones 0 → patch 2 at 207..221, tens 5 → patch 7.
+    assert_eq!(frame.pixel(217, HEIGHT - 8), 2, "armor ones digit 0");
+    assert_eq!(frame.pixel(203, HEIGHT - 8), 7, "armor tens digit 5");
+    // An untouched slot (frags area, 138..152 with no state) stays background.
+    assert_eq!(frame.pixel(140, HEIGHT - 8), SKIN.background);
 }

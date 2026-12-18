@@ -13,7 +13,7 @@ pub mod status_bar;
 pub use automap::{Automap, AutomapColours, MapLine};
 pub use frame::{Frame, Palette};
 pub use render::{DrawSeg, Textures, View, collect_drawsegs_debug, render};
-pub use status_bar::{ST_HEIGHT, StatusBarSkin, StatusBarView};
+pub use status_bar::{ST_HEIGHT, StatusBarSkin, StatusBarState, StatusBarView};
 
 /// Palette parse failures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

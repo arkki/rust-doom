@@ -24,6 +24,17 @@ pub struct StatusBarSkin {
     pub minus: u8,
 }
 
+/// The read-only status-bar state: the widgets' game fields (the
+/// `player_t` fields `ST_drawWidgets` reads). Weapon/arms/keys fields
+/// arrive with their ports; the numeric widgets wire first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StatusBarState {
+    pub health: i32,
+    pub armor: i32,
+    /// Ready-weapon ammo (`w_ready`).
+    pub ammo: i32,
+}
+
 /// Draws the status bar into the bottom `ST_HEIGHT` rows of a frame.
 pub struct StatusBarView {
     skin: StatusBarSkin,
@@ -46,6 +57,16 @@ impl StatusBarView {
                 frame.draw_span(y, x, self.skin.background, 1);
             }
         }
+    }
+
+    /// Port of `ST_drawWidgets`'s numeric widgets at the vanilla slot
+    /// coordinates: ammo at `ST_AMMOX` 44, health percent at `ST_HEALTHX`
+    /// 90, armor percent at `ST_ARMORX` 221, all at `ST_AMMOY` 171 with
+    /// width 3 (`ST_AMMOWIDTH`/`ST_HEALTHWIDTH`/`ST_ARMORWIDTH`).
+    pub fn draw_state(&self, frame: &mut Frame, state: &StatusBarState) {
+        self.draw_num(frame, 44, state.ammo, 3, 0);
+        self.draw_percent(frame, 90, state.health, 3, 0);
+        self.draw_percent(frame, 221, state.armor, 3, 0);
     }
 
     /// Port of `STlib_drawNum`: right-aligned digits at `x` (the vanilla
