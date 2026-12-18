@@ -469,6 +469,14 @@ screens, and frame tests with the fixture skin.
    placing labels at `SP_STATSX` 50 / `lh = 3*height/2` apart with
    percents at the mirrored 270 column, TIME at `SP_TIMEX` 16 /
    `SP_TIMEY` 168, and PAR beside it below episode 3.
+8. *Counting animation*: `StatsCounter` ports `WI_initStats` +
+   `WI_updateStats` as a pure state machine: odd `sp_state`s pause
+   TICRATE ticks, even ones count kills/items/secrets by 2 (pistol on
+   `bcnt & 3 == 0`, barexp on stage completion) and time/par by 3,
+   `acceleratestage` snaps all counters to their targets from any
+   state, and state 10's accelerate advances (`sfx_sgcock`); counters
+   start at −1 (the percent draw skips them). Sounds surface as
+   `WiEvent`s.
 - [ ] Text font rendering (Hu font data) and message overlay
   (`hu_lib`/`hu_stuff` port), headless-safe.
 - [ ] `st_stuff` port: status bar — face, ammo, health, arms, keys, frags —
@@ -961,3 +969,13 @@ New, raised by this plan:
   mirrored 270, TIME at 16/168, PAR below episode 3). The counting
   animation state (cnt_* over WISTATE tics), background slam,
   WI_drawLF and the deathmatch/coop layouts arrive with their slices.
+- 2026-12-18 — cycle 50 (M5): the intermission counting animation —
+  `StatsCounter` ports `WI_initStats`/`WI_updateStats` (folded with
+  `WI_Ticker`'s bcnt): odd sp_states pause TICRATE ticks, even ones
+  count by 2 (percents) and 3 (time/par) toward targets, acceleratestage
+  snaps from any state, state 10's accelerate advances. Sounds (pistol
+  on bcnt&3==0, barexp per stage, sgcock on advance) surface as
+  WiEvents the shell plays. Counters start at −1, which the percent
+  draw already skips. Remaining intermission: WI_drawLF, the deathmatch
+  and coop layouts, background slam and the WI state driver (NoState →
+  Next → EndGame).
