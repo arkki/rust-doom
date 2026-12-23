@@ -1062,3 +1062,13 @@ New, raised by this plan:
   voice), fine tuning/fixed note, and the two 16-byte OPL voices with
   base-note offsets. The OPL register core and the SFX mixer are the
   remaining M8 items.
+- 2026-12-23 — cycle 59 (M8): the SFX device side in doom-platform —
+  the PC-sound lump parser (format tag 3, rate at 2, declared length
+  counting from offset 8, samples at 24 as unsigned 8-bit, the
+  `<= 48` rejection) with the vanilla byte→i16 conversion
+  (`d | d<<8 − 32768`) and nearest-neighbour expansion to the mixer
+  rate (`(length << 8)/expanded` ratio math), plus the integer stereo
+  mixer: sources with 8.8 gains summing into interleaved i16 with
+  clamping and start-frame offsets. Missing ds* lumps remain silent
+  (the shell skips, never fatal). Remaining M8: the OPL register core
+  decision and the AudioSink plumbing.
