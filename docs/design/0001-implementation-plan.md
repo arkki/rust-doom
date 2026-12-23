@@ -1085,3 +1085,16 @@ New, raised by this plan:
   Chocolate's OPL core is a device driver, not an in-tree emulator,
   so an emulator here would be an original implementation and needs
   the owner's call. Percussion channels are the next slice.
+- 2026-12-23 — cycle 62 (M8/M7 prep): everything staged for manual
+  testing. `AudioSink` (ADR decision 7's device boundary) landed with
+  the null sink (headless) and a WAV-file sink for offline
+  verification, plus an `sfx-wav` example running the SFX pipeline
+  end-to-end without a device. The **BLOCKMAP offsets bug was found by
+  real-WAD contact**: vanilla P_LoadBlockMap counts words from the
+  lump start, not byte positions from the offsets table — parser,
+  fixture generator and all hand-built test blockmaps corrected
+  (TDD). Pre-flights verified on the shareware WAD: E1M1 loads and
+  renders 105 frames (~57% lit, 7 colours), demo record/playback
+  hashes match, DSPISTOL expands to a playable WAV. The windowed
+  binary exits cleanly without DISPLAY. `docs/MANUAL-TEST.md` carries
+  the three gates (windowed play, device audio, OPL synthesis decision).
