@@ -264,7 +264,13 @@ fn subsectors_must_cover_all_segs() {
         .add_lump("NODES", &nodes)
         .add_lump("SECTORS", &sectors)
         .add_lump("REJECT", &[])
-        .add_lump("BLOCKMAP", &[0, 0, 0, 0, 1, 0, 1, 0, 8, 0, 0xFF, 0xFF])
+        // Word offsets: block 0 at word 0 (the terminator at byte 8).
+        // Word offsets from the lump start: the single block points at
+        // word 6 (byte 12), where the 0xFFFF terminator sits.
+        .add_lump(
+            "BLOCKMAP",
+            &[0, 0, 0, 0, 1, 0, 1, 0, 6, 0, 0xFF, 0xFF, 0xFF, 0xFF],
+        )
         .finish();
     let iwad = WadArchive::from_bytes(&wad).expect("parses");
     let set = WadSet::from_archives(vec![iwad]).expect("set");

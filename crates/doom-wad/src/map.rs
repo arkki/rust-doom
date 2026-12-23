@@ -505,12 +505,14 @@ pub fn parse_blockmap(data: &[u8]) -> Result<BlockMap, WadError> {
     let mut offsets = Vec::with_capacity(block_count);
     let mut r = LeReader::new(&data[8..table_end]);
     for _ in 0..block_count {
-        offsets.push(r.read_u16()? as usize);
+        // Vanilla P_LoadBlockMap semantics: the offsets count 2-byte
+        // words from the start of the blockmap lump.
+        offsets.push(r.read_u16()? as usize * 2);
     }
 
     let mut blocks = Vec::with_capacity(block_count);
     for (index, &offset) in offsets.iter().enumerate() {
-        if offset > data.len() {
+        if offset < table_end || offset >= data.len() {
             return Err(WadError::BlockmapOutOfRange {
                 needed: offset,
                 data_len: data.len(),

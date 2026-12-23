@@ -20,11 +20,13 @@ fn blockmap_bytes(
     data.extend_from_slice(&origin_y.to_le_bytes());
     data.extend_from_slice(&cols.to_le_bytes());
     data.extend_from_slice(&rows.to_le_bytes());
-    let mut pos = 8u16 + cols * rows * 2;
+    let mut pos = 8u32 + cols as u32 * rows as u32 * 2;
     let mut offsets = Vec::new();
     for list in lists {
-        offsets.push(pos);
-        pos += (list.len() as u16 + 1) * 2; // + terminator
+        // Vanilla semantics: offsets count 2-byte words from the start
+        // of the lump.
+        offsets.push((pos / 2) as u16);
+        pos += (list.len() as u32 + 1) * 2; // + terminator
     }
     for offset in &offsets {
         data.extend_from_slice(&offset.to_le_bytes());
@@ -91,8 +93,8 @@ fn unterminated_block_list_is_an_error_at_parse() {
     data.extend_from_slice(&0i16.to_le_bytes());
     data.extend_from_slice(&1u16.to_le_bytes()); // columns
     data.extend_from_slice(&1u16.to_le_bytes()); // rows
-    data.extend_from_slice(&8u16.to_le_bytes()); // offset of the single block
-    data.extend_from_slice(&7u16.to_le_bytes()); // line 7, unterminated
+    data.extend_from_slice(&5u16.to_le_bytes()); // block 0 at word 5 (byte 10)
+    data.extend_from_slice(&7u16.to_le_bytes()); // line 7, no terminator
     match parse_blockmap(&data) {
         Err(WadError::BlockmapUnterminated { block }) => assert_eq!(block, 0),
         other => panic!("wrong result: {other:?}"),
@@ -105,4 +107,31 @@ fn out_of_range_block_indices_are_errors() {
     let bm = parse_blockmap(&data).expect("valid blockmap");
     assert!(bm.block_lines(2, 0).is_err());
     assert!(bm.block_lines(0, 2).is_err());
+}
+
+#[test]
+fn blockmap_offsets_count_words_from_the_offsets_table() {
+    // Vanilla P_LoadBlockMap semantics: the offsets are 2-byte word
+    // counts relative to the start of the offsets table, not byte
+    // positions in the lump.
+    let mut data = Vec::new();
+    data.extend_from_slice(&0i16.to_le_bytes()); // origin x
+    data.extend_from_slice(&0i16.to_le_bytes()); // origin y
+    data.extend_from_slice(&2u16.to_le_bytes()); // columns
+    data.extend_from_slice(&1u16.to_le_bytes()); // rows
+    // Offsets are words from the LUMP start: block 0 at word 6
+    // (byte 12, the terminator after the table), block 1 at word 7.
+    data.extend_from_slice(&6u16.to_le_bytes());
+    data.extend_from_slice(&7u16.to_le_bytes());
+    // Word 6 (byte 12): block 0's empty list.
+    data.extend_from_slice(&0xFFFFu16.to_le_bytes());
+    // Word 7 (byte 14): block 1's list: line 3, terminator.
+    data.extend_from_slice(&3u16.to_le_bytes());
+    data.extend_from_slice(&0xFFFFu16.to_le_bytes());
+    let blockmap = parse_blockmap(&data).expect("parses");
+    assert_eq!(blockmap.block_lines(0, 0).expect("in range"), None);
+    assert_eq!(
+        blockmap.block_lines(1, 0).expect("in range"),
+        Some(&[3u16][..])
+    );
 }

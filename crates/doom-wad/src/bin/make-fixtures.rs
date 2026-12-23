@@ -228,10 +228,12 @@ fn build_map(spec: &MapSpec) -> Vec<(&'static str, Vec<u8>)> {
             }
         }
     }
-    let mut pos = (8 + offsets.len() * 2) as u16;
-    for list in &lists {
-        offsets[lists.iter().position(|l| std::ptr::eq(l, list)).unwrap()] = pos;
-        pos += (list.len() as u16 + 1) * 2;
+    // Vanilla P_LoadBlockMap semantics: offsets count 2-byte words
+    // from the start of the offsets table.
+    let mut pos = (8 + offsets.len() * 2) as usize;
+    for (index, list) in lists.iter().enumerate() {
+        offsets[index] = (pos / 2) as u16;
+        pos += (list.len() + 1) * 2;
     }
     for offset in &offsets {
         blockmap.extend_from_slice(&offset.to_le_bytes());
