@@ -10,6 +10,7 @@
 pub use patch::{Patch, PatchRun, parse_patch};
 pub use writer::WadWriter;
 
+pub mod genmidi;
 pub mod map;
 pub mod patch;
 pub mod writer;
