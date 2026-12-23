@@ -9,6 +9,7 @@ use doom_core::level::Level;
 use doom_core::tables::Angle;
 
 /// The view setup, port of the renderer globals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct View {
     pub x: Fixed,
     pub y: Fixed,

@@ -33,6 +33,7 @@ impl Palette {
 
 /// The 320×200 indexed framebuffer with the column/span writers the
 /// renderer and the 2D layer use.
+#[derive(Clone)]
 pub struct Frame {
     pixels: [u8; WIDTH * HEIGHT],
 }
