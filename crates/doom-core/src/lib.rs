@@ -11,6 +11,7 @@
 
 pub mod arena;
 pub mod demo;
+pub mod mus;
 pub use doom_wad;
 pub mod fixed;
 pub mod game;
