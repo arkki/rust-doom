@@ -538,20 +538,35 @@ Acceptance: every fixture WAD runs end-to-end headless; demo record→playback
 round-trips byte-identically; shareware smoke test works locally; the whole
 workspace still has zero external dependencies.
 
-### M7 — Platform shell (BLOCKED on crates.io)
+### M7 — Platform shell (crates.io blocked; stdlib X11 route chosen)
 
-Gated on the proxy allowlist taking effect for `crates.io`,
-`index.crates.io`, `static.crates.io` (§2); a checker automation announces
-when unblocked. Work order per ADR decisions 2, 7, 8; crate choices via
-the ADR 0002 spike. Audio moved to its own M8 after the external reviews
-showed it is a milestone-sized subsystem.
+Status: **in progress** — crates.io remained 403 (checked 2026-12-23),
+and the SDL3 route also requires the SDL C library, which fits neither
+the sandbox nor the no-third-party preference. The platform shell is
+therefore built on the git-egress fallback *without* a C dependency:
 
-**Sandbox note (2026-12-16, from `scripts/egress-check.sh`):** provisioned
-sandboxes render their allowlist at launch, so the policy change requires
-recreating the machine, not just restarting the proxy. Meanwhile **git
-egress works**: any needed crate can be taken as a git dependency
-(`dep = { git = "https://github.com/owner/repo" }`), which also fits the
-standing preference of avoiding the crates.io registry.
+1. *Config*: `Config` ports the vanilla `defaults[]` table as **typed
+   bindings per variable** (Doom2Rust finding): declared kinds/ranges
+   (`mouse_sensitivity` 0..15, `screenblocks` 0..12, booleans,
+   `chatmacro0..9` strings), clamping on set, typed accessors
+   (`get_i32/get_bool/get_str` yield `None` across kinds), unknown
+   names erroring, and a byte-stable persisted file (`name = value`
+   lines with the `DEFAULT_PATH` header) that round-trips.
+2. *X11 backend*: `doom-platform::x11` speaks the X11 core wire
+   protocol directly over the Unix socket — no Xlib, no third-party
+   crates, no unsafe. Byte-level pieces are pure functions
+   (unit-tested): the connect packet, handshake parse (40-byte fixed
+   block, vendor/formats/first-screen fields), CreateWindow/MapWindow/
+   WM_NAME/PutImage request builders, banding for the wire limit, and
+   the evdev-based keycode mapping (keycode = evdev + 8) into the
+   engine-neutral `Event`s. The socket path (`X11Backend::connect`)
+   compiles everywhere and runs on any machine with an X server —
+   that run is the manual test.
+
+Remaining: the `VideoBackend` trait consumers (the `doom` binary's
+windowed loop), aspect-ratio integer scaling polish, `AudioSink` stub
+(implemented in M8), and the ADR 0002 write-up (left to the owner since
+`docs/adr/` is frozen).
 
 - [ ] Spike: verify the `sdl3` crate (MIT) works on Linux through its safe
   interface only; write ADR 0002 with crate list and licence audit.
@@ -1016,3 +1031,15 @@ New, raised by this plan:
   with the row totals at DM_TOTALSX+num_width. The intermission's
   remaining item is the animated background (fire/sky/forest per
   episode).
+- 2026-12-23 — cycles 54–55 (M7): the platform shell starts without a
+  C dependency. `Config` ports the vanilla defaults table as typed
+  bindings (kind + range per name, clamping, cross-kind typed access,
+  persisted-file round-trip) — the Doom2Rust untyped-binding finding
+  addressed structurally. `doom-platform::x11` implements the X11 core
+  wire protocol in pure stdlib over the Unix socket: connect packet,
+  handshake parse, CreateWindow/MapWindow/WM_NAME/PutImage builders,
+  banding, and evdev keycode mapping. Decision recorded: the SDL3
+  spike is superseded (crates.io still 403; SDL3 needs the C library);
+  ADR 0002 remains for the owner to write since docs/adr/ is frozen.
+  The backend's socket path runs only on a machine with an X server —
+  that run is the manual gate for M7.
