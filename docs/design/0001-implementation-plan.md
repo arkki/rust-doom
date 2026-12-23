@@ -581,7 +581,7 @@ windowed loop), aspect-ratio integer scaling polish, `AudioSink` stub
 - [ ] Aspect-ratio-correct integer scaling for window presentation, ported
   from Chocolate's `i_scale.c` (nearest-neighbour alone letterboxes
   incorrectly on non-4:3 windows; Doom2Rust finding).
-- [ ] `doom` binary becomes a real windowed game (still `forbid(unsafe)`);
+- [x] `doom` binary becomes a real windowed game (still `forbid(unsafe)`);
   headless remains the test path.
 - [ ] Licence audit in CI: every new dependency must be GPL-2 compatible.
 - [ ] Windows build as backend-only work (ADR decision 13) — its own
@@ -1043,3 +1043,11 @@ New, raised by this plan:
   ADR 0002 remains for the owner to write since docs/adr/ is frozen.
   The backend's socket path runs only on a machine with an X server —
   that run is the manual gate for M7.
+- 2026-12-23 — cycle 56 (M7): the windowed loop — `GameLoop` (generic
+  over `VideoBackend`: poll → InputState → one TickCommand → tick →
+  render → present, plus the Quit check) with a fake backend pinning
+  presents-per-step, key-fold movement, clean script runs and the
+  quit-before-present ordering; the `doom` binary wires `X11Backend`
+  with 35 Hz pacing via std::thread::sleep, `--wad/--map/--scale`
+  flags, and reads the persisted config at start (room4doom finding).
+  The windowed run itself is the manual gate (needs a display).
