@@ -1072,3 +1072,16 @@ New, raised by this plan:
   clamping and start-frame offsets. Missing ds* lumps remain silent
   (the shell skips, never fatal). Remaining M8: the OPL register core
   decision and the AudioSink plumbing.
+- 2026-12-23 — cycle 60 (M8): the OPL voice model — `doom-core::opl`
+  ports i_oplmusic.c's register logic: the nine-voice OPL2 model with
+  the vanilla operator register pairs, instrument loads
+  (LoadOperatorData: max-level semantics incl. the feedback connect
+  bit), the volume mapping through volume_mapping_table
+  (car = 0x3f − mapped), the frequency curve lookup with octave
+  packing (the 668-entry frequency_curve extracted verbatim into
+  opl_tables.rs, buffer-overrun tail kept), and lowest-priority voice
+  stealing. Registers surface as (reg, value) writes; the OPL sample
+  synthesis (register → waveform) remains the ADR-0002 decision —
+  Chocolate's OPL core is a device driver, not an in-tree emulator,
+  so an emulator here would be an original implementation and needs
+  the owner's call. Percussion channels are the next slice.
