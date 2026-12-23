@@ -8,6 +8,7 @@
 
 // Architecture dependency graph, see Cargo.toml (ADR 0001, decision 2).
 pub mod config;
+pub mod sfx;
 pub mod x11;
 
 use doom_core as _;
