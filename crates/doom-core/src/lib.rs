@@ -12,7 +12,11 @@
 pub mod arena;
 pub mod demo;
 pub mod mus;
+pub mod opl;
+pub mod opl_tables;
+
 pub use doom_wad;
+pub use opl_tables::{FREQUENCY_CURVE, VOLUME_MAPPING_TABLE};
 pub mod fixed;
 pub mod game;
 pub mod input;

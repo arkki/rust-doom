@@ -36,7 +36,7 @@ impl fmt::Display for GenmidiError {
 impl std::error::Error for GenmidiError {}
 
 /// One OPL voice: `genmidi_voice_t`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Voice {
     /// The modulator's six register values (tremolo, attack, sustain,
     /// waveform, scale, level).
