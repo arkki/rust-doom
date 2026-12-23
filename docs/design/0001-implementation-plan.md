@@ -1051,3 +1051,14 @@ New, raised by this plan:
   with 35 Hz pacing via std::thread::sleep, `--wad/--map/--scale`
   flags, and reads the persisted config at start (room4doom finding).
   The windowed run itself is the manual gate (needs a display).
+- 2026-12-23 — cycles 57–58 (M8): the MUS sequencer (`doom-core::mus`)
+  ports the reading half of mus2mid — header, descriptor decoding
+  (release/press with per-channel velocity state/pitch/system/valued
+  controller/patch-change/score-end), last-in-slice bits and 7-bit
+  delays — emitting sequencer events for MUS-direct synthesis (the
+  mus2mid conversion stays optional for a MIDI-file synth). `GENMIDI`
+  v2 (`#OPL_II#`) bank parsing lands in `doom-wad::genmidi`: 175
+  instruments (128 melodic + 47 percussion), flags (fixed pitch, dual
+  voice), fine tuning/fixed note, and the two 16-byte OPL voices with
+  base-note offsets. The OPL register core and the SFX mixer are the
+  remaining M8 items.
